@@ -1,0 +1,353 @@
+"use client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  DEFAULT_CONFIG,
+  handCardValue,
+  meldValue,
+  resolveMeld,
+  resolveMelds,
+  type Action,
+  type CardId,
+} from "@/lib/engine";
+import { apiPost } from "@/lib/client/api";
+import { sortCards } from "@/lib/client/cards";
+import { useAutoTick } from "@/lib/client/useAutoTick";
+import { useEventLog } from "@/lib/client/useEventLog";
+import { useHandOrder } from "@/lib/client/useHandOrder";
+import type { MyHand } from "@/lib/client/useRoom";
+import { errorMessage, sq } from "@/lib/i18n/sq";
+import type { PublicGameView } from "@/lib/shared/types";
+import { CardBack, PlayingCard } from "./Card";
+import { Hand } from "./Hand";
+import { MeldView } from "./MeldView";
+import { Opponents } from "./Opponents";
+import { MatchEnd, RoundEndModal } from "./RoundEnd";
+import { Modal, ScoreTable } from "./Scoreboard";
+import { TurnTimer } from "./TurnTimer";
+
+type PlayerAction = Extract<Action, { playerId: string }>;
+/** Actions as sent by the client: the server fills in playerId from the session. */
+type ClientAction = PlayerAction extends infer A ? (A extends PlayerAction ? Omit<A, "playerId"> : never) : never;
+
+interface Props {
+  code: string;
+  userId: string;
+  roomId: string;
+  game: PublicGameView;
+  gameVersion: number;
+  hand: MyHand | null;
+  refresh: () => Promise<void>;
+}
+
+export function GameTable({ code, userId, roomId, game, gameVersion, hand, refresh }: Props) {
+  const cards = useMemo(() => hand?.cards ?? [], [hand]);
+  const [order, setOrder] = useHandOrder(roomId, cards);
+  const [selected, setSelected] = useState<CardId[]>([]);
+  const [staged, setStaged] = useState<CardId[][]>([]);
+  const [useDiscard, setUseDiscard] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showScores, setShowScores] = useState(false);
+
+  const onTick = useCallback(() => void refresh(), [refresh]);
+  useAutoTick(code, game, userId, onTick);
+  const log = useEventLog(game, gameVersion);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 4000);
+    return () => clearTimeout(t);
+  }, [error]);
+
+  const me = game.players.find((p) => p.id === userId);
+  const myIndex = game.players.findIndex((p) => p.id === userId);
+  const opponents = [...game.players.slice(myIndex + 1), ...game.players.slice(0, Math.max(0, myIndex))];
+  const isMyTurn = game.status === "playing" && game.currentPlayerId === userId;
+  const opened = !!me?.opened;
+  const drawPhase = isMyTurn && game.phase === "draw";
+  const playPhase = isMyTurn && game.phase === "play";
+  const current = game.players.find((p) => p.id === game.currentPlayerId);
+
+  // The discard card can be "borrowed" to build an opening before actually taking it.
+  const discardActive = useDiscard && drawPhase && !opened && !!game.discardTop;
+  const virtualCard = discardActive ? game.discardTop : null;
+  const available = useMemo(() => new Set([...cards, ...(virtualCard ? [virtualCard] : [])]), [cards, virtualCard]);
+
+  // Drop selections that no longer exist (derived, so no effect needed).
+  const sel = selected.filter((id) => available.has(id));
+  const stagedValid = staged.filter((m) => m.every((id) => available.has(id)));
+  const stagedCards = new Set(stagedValid.flat());
+  const selection = sel.filter((id) => !stagedCards.has(id));
+
+  const preview = selection.length >= 3 ? resolveMeld(selection, DEFAULT_CONFIG) : null;
+  const selectionPoints = preview ? meldValue(preview) : selection.reduce((s, id) => s + handCardValue(id, DEFAULT_CONFIG), 0);
+  const stagedTotal = stagedValid.length ? (resolveMelds(stagedValid, DEFAULT_CONFIG)?.value ?? 0) : 0;
+  const stagedUsesDiscard = !!game.discardTop && stagedCards.has(game.discardTop);
+
+  const canOpen = playPhase && !opened && stagedValid.length > 0 && stagedTotal >= game.threshold;
+  const canTakeAndOpen = drawPhase && !opened && discardActive && stagedUsesDiscard && stagedTotal >= game.threshold;
+  const canMeld = playPhase && opened && !!preview;
+  const canLayOff = playPhase && opened && selection.length > 0;
+  const canDiscard = playPhase && selection.length === 1 && selection[0] !== virtualCard;
+
+  function toggle(id: CardId) {
+    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  }
+
+  async function act(action: ClientAction, after?: () => void) {
+    if (busy) return;
+    setBusy(true);
+    const res = await apiPost(`/api/rooms/${code}/action`, action);
+    setBusy(false);
+    if (!res.ok) setError(errorMessage(res.error));
+    else after?.();
+    await refresh();
+  }
+
+  const clearAll = () => {
+    setSelected([]);
+    setStaged([]);
+    setUseDiscard(false);
+  };
+
+  function onDeck() {
+    if (drawPhase) void act({ type: "DRAW_DECK" }, () => setUseDiscard(false));
+  }
+  function onDiscardPile() {
+    if (!drawPhase || !game.discardTop) return;
+    if (opened) void act({ type: "TAKE_DISCARD" });
+    else setUseDiscard((u) => !u);
+  }
+
+  if (game.status === "match_over") return <MatchEnd players={game.players} results={game.results} />;
+
+  const hint = !isMyTurn
+    ? null
+    : game.phase === "draw"
+      ? sq.game.hintDraw
+      : game.isStarterFirstTurn
+        ? sq.game.hintFirstTurn
+        : sq.game.hintPlay;
+
+  const meldsByOwner = game.players
+    .map((p) => ({ player: p, melds: game.melds.filter((m) => m.owner === p.id) }))
+    .filter((g) => g.melds.length > 0);
+
+  return (
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-2 px-1 pb-2 pt-2 sm:px-3">
+      {/* Top bar */}
+      <header className="flex flex-wrap items-center justify-between gap-2 px-2">
+        <div className="flex items-center gap-2 text-sm">
+          <span className="rounded-full bg-white/10 px-3 py-1 font-semibold">{sq.game.round(game.round, game.totalRounds)}</span>
+          <span className="rounded-full bg-amber-400 px-3 py-1 font-bold text-neutral-900">{sq.game.threshold(game.threshold)}</span>
+        </div>
+        <button className="btn-secondary px-3 py-1 text-sm" onClick={() => setShowScores(true)}>
+          {sq.game.scoreboard}
+        </button>
+      </header>
+
+      <Opponents players={opponents} currentId={game.currentPlayerId} hostId={game.hostId} />
+
+      {/* Turn banner */}
+      <div className={`panel flex flex-wrap items-center justify-between gap-2 px-4 py-2 ${isMyTurn ? "bg-amber-400/20 ring-2 ring-amber-300" : ""}`}>
+        <div>
+          <div className="text-lg font-bold">{isMyTurn ? sq.game.yourTurn : sq.game.turnOf(current?.name ?? "?")}</div>
+          {hint && <div className="text-sm text-white/80">{hint}</div>}
+        </div>
+        {game.status === "playing" && <TurnTimer deadline={game.deadline} total={game.turnSeconds} />}
+      </div>
+
+      {/* Center: deck, discard, log */}
+      <section className="flex items-center justify-center gap-6 py-1">
+        <button className="flex flex-col items-center gap-1 disabled:cursor-default" disabled={!drawPhase || busy} onClick={onDeck} aria-label={sq.game.drawDeck}>
+          <div className={`relative ${drawPhase ? "animate-pulse" : ""}`}>
+            <CardBack size="lg" />
+            <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-neutral-900 px-2 text-xs font-bold">{game.deckCount}</span>
+          </div>
+          <span className="mt-1 text-xs text-white/80">{drawPhase ? sq.game.drawDeck : sq.game.deck}</span>
+        </button>
+        <button className="flex flex-col items-center gap-1 disabled:cursor-default" disabled={!drawPhase || !game.discardTop || busy} onClick={onDiscardPile}>
+          {game.discardTop ? (
+            <PlayingCard id={game.discardTop} size="lg" highlight={discardActive} />
+          ) : (
+            <div className="flex h-20 w-14 items-center justify-center rounded-lg border-2 border-dashed border-white/30 text-xs text-white/50 sm:h-24 sm:w-16">
+              {sq.game.emptyDiscard}
+            </div>
+          )}
+          <span className="mt-1 text-xs text-white/80">
+            {drawPhase && game.discardTop ? (opened ? sq.game.takeDiscard : sq.game.useDiscardForOpening) : sq.game.discard}
+          </span>
+        </button>
+        <ul className="hidden max-w-xs flex-col gap-0.5 text-xs text-white/70 sm:flex">
+          {log.slice(-4).map((l, i) => (
+            <li key={`${i}-${l}`}>{l}</li>
+          ))}
+        </ul>
+      </section>
+
+      {/* Table melds */}
+      <section className="panel min-h-24 p-2">
+        <h3 className="mb-1 px-1 text-xs uppercase tracking-wider text-white/60">
+          {sq.game.table}
+          {canLayOff && <span className="ml-2 normal-case tracking-normal text-amber-300">— {sq.game.layOffHint}</span>}
+        </h3>
+        {meldsByOwner.length === 0 ? (
+          <p className="px-1 text-sm text-white/50">{sq.game.noMelds}</p>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {meldsByOwner.map(({ player, melds }) => (
+              <div key={player.id} className="flex flex-wrap items-center gap-1">
+                <span className="w-20 shrink-0 truncate text-xs font-semibold text-white/80">{player.name}</span>
+                {melds.map((m) => (
+                  <MeldView
+                    key={m.id}
+                    meld={m}
+                    onClick={canLayOff ? () => void act({ type: "LAY_OFF", meldId: m.id, cards: selection }, () => setSelected([])) : undefined}
+                    active={canLayOff}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Opening staging (only before opening) */}
+      {!opened && stagedValid.length > 0 && (
+        <section className="panel flex flex-col gap-2 p-2">
+          <div className="flex items-center justify-between px-1 text-sm">
+            <span className="font-semibold">{sq.game.staged}</span>
+            <span className={stagedTotal >= game.threshold ? "text-emerald-300 font-bold" : "text-white/70"}>
+              {sq.game.stagedTotal(stagedTotal, game.threshold)}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {stagedValid.map((m, i) => {
+              const r = resolveMeld(m, DEFAULT_CONFIG);
+              return r ? (
+                <MeldView
+                  key={i}
+                  meld={{ id: `s${i}`, owner: userId, ...(r.kind === "run" ? { kind: "run", suit: r.suit } : { kind: "set", rank: r.rank }), cards: r.cards }}
+                  onClick={() => setStaged((s) => s.filter((_, j) => j !== i))}
+                />
+              ) : null;
+            })}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canTakeAndOpen && (
+              <button className="btn-primary" disabled={busy} onClick={() => void act({ type: "TAKE_DISCARD_AND_OPEN", melds: stagedValid }, clearAll)}>
+                {sq.game.takeAndOpen}
+              </button>
+            )}
+            {canOpen && (
+              <button className="btn-primary" disabled={busy} onClick={() => void act({ type: "OPEN", melds: stagedValid }, clearAll)}>
+                {sq.game.open} ({stagedTotal})
+              </button>
+            )}
+            <button className="btn-secondary" onClick={() => setStaged([])}>
+              {sq.game.clearStaged}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Action bar */}
+      <section className="flex flex-wrap items-center justify-center gap-2 px-1">
+        <span className="rounded-full bg-black/30 px-3 py-1 text-sm">
+          {selection.length >= 3
+            ? preview
+              ? preview.kind === "run"
+                ? sq.game.selectionRun(selectionPoints)
+                : sq.game.selectionSet(selectionPoints)
+              : sq.game.selectionInvalid
+            : sq.game.selected(selection.length, selectionPoints)}
+        </span>
+        {!opened && preview && (
+          <button
+            className="btn-secondary"
+            onClick={() => {
+              setStaged([...stagedValid, selection]);
+              setSelected([]);
+            }}
+          >
+            {sq.game.stageMeld}
+          </button>
+        )}
+        {canMeld && (
+          <button className="btn-primary" disabled={busy} onClick={() => void act({ type: "MELD", melds: [selection] }, () => setSelected([]))}>
+            {sq.game.meld}
+          </button>
+        )}
+        {canDiscard && (
+          <button className="btn-danger" disabled={busy} onClick={() => void act({ type: "DISCARD", cardId: selection[0] }, () => setSelected([]))}>
+            {sq.game.discardBtn}
+          </button>
+        )}
+        {selection.length > 0 && (
+          <button className="btn-secondary" onClick={() => setSelected([])}>
+            {sq.game.clearSelection}
+          </button>
+        )}
+      </section>
+
+      {/* My hand */}
+      <section className="panel sticky bottom-0 z-20 mt-auto bg-[#0b3d2a]/95 p-2 pb-3">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 px-1">
+          <span className="text-sm font-semibold">
+            {sq.game.hand} · {cards.length}
+            <span className={`ml-2 text-xs ${opened ? "text-emerald-300" : "text-white/60"}`}>
+              {opened ? `${sq.game.opened} (${me?.openingValue})` : sq.game.notOpened}
+            </span>
+          </span>
+          <div className="flex gap-1">
+            <button className="btn-secondary px-2 py-1 text-xs" onClick={() => setOrder(sortCards(cards, "suit"))}>
+              {sq.game.sortSuit}
+            </button>
+            <button className="btn-secondary px-2 py-1 text-xs" onClick={() => setOrder(sortCards(cards, "rank"))}>
+              {sq.game.sortRank}
+            </button>
+          </div>
+        </div>
+        <Hand
+          order={order}
+          onReorder={setOrder}
+          selected={selection}
+          onToggle={toggle}
+          drawnCardId={hand?.drawnCardId ?? null}
+          hidden={stagedCards}
+          virtualCard={virtualCard}
+        />
+      </section>
+
+      <ul className="flex flex-col gap-0.5 px-2 text-xs text-white/70 sm:hidden">
+        {log.slice(-2).map((l, i) => (
+          <li key={`${i}-${l}`}>{l}</li>
+        ))}
+      </ul>
+
+      {error && (
+        <div className="fixed inset-x-0 top-3 z-50 mx-auto w-fit max-w-[90vw] rounded-xl bg-red-600 px-4 py-2 font-semibold shadow-xl" role="alert">
+          {error}
+        </div>
+      )}
+
+      {showScores && (
+        <Modal title={sq.game.scoreboard} onClose={() => setShowScores(false)}>
+          <ScoreTable players={game.players} results={game.results} />
+        </Modal>
+      )}
+
+      {game.status === "round_over" && game.results.length > 0 && (
+        <RoundEndModal
+          result={game.results[game.results.length - 1]}
+          players={game.players}
+          results={game.results}
+          nextRoundAt={game.nextRoundAt}
+          isHost={game.hostId === userId}
+          busy={busy}
+          onNext={() => void act({ type: "NEXT_ROUND" }, clearAll)}
+        />
+      )}
+    </main>
+  );
+}

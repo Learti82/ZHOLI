@@ -1,26 +1,32 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --felt: #0b3d2a;
+  --felt-light: #146b47;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: radial-gradient(ellipse at center, var(--felt-light) 0%, var(--felt) 70%) fixed;
+  color: #f5f5f4;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@utility panel {
+  @apply rounded-2xl bg-black/30 backdrop-blur-sm border border-white/10 shadow-xl;
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98];
+}
+@utility btn-primary {
+  @apply btn bg-amber-400 text-neutral-900 hover:bg-amber-300;
+}
+@utility btn-secondary {
+  @apply btn bg-white/10 text-white hover:bg-white/20 border border-white/15;
+}
+@utility btn-danger {
+  @apply btn bg-red-500/80 text-white hover:bg-red-500;
+}
+@utility input {
+  @apply w-full rounded-xl bg-white/90 px-4 py-2.5 text-neutral-900 placeholder:text-neutral-400 outline-none focus:ring-2 focus:ring-amber-400;
 }

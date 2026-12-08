@@ -6,7 +6,6 @@ const MELD_ID_RE = /^m\d{1,5}$/;
 
 export function normalizeNickname(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  // eslint-disable-next-line no-control-regex
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim();
   const chars = Array.from(cleaned);
   if (chars.length < 1 || chars.length > 20) return null;
