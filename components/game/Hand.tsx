@@ -1,9 +1,9 @@
 "use client";
+import { useRef } from "react";
 import {
   closestCenter,
   DndContext,
-  MouseSensor,
-  TouchSensor,
+  PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -31,7 +31,15 @@ function SortableCard({ id, selected, highlight, onToggle }: { id: CardId; selec
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 50 : undefined }}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        zIndex: isDragging ? 50 : undefined,
+        // The finger belongs to the card, not to page scrolling: taps select, moves drag.
+        touchAction: "none",
+        WebkitTouchCallout: "none",
+        WebkitTapHighlightColor: "transparent",
+      }}
       className="-ml-3 sm:-ml-4"
       {...attributes}
       {...listeners}
@@ -41,14 +49,36 @@ function SortableCard({ id, selected, highlight, onToggle }: { id: CardId; selec
   );
 }
 
+/** Move the selected cards one place left (-1) or right (+1), keeping their relative order. */
+export function shiftSelected(order: CardId[], selected: ReadonlySet<CardId>, dir: -1 | 1): CardId[] {
+  const out = [...order];
+  const idx = out.map((_, i) => i);
+  for (const i of dir === -1 ? idx : idx.reverse()) {
+    const j = i + dir;
+    if (selected.has(out[i]) && j >= 0 && j < out.length && !selected.has(out[j])) [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 export function Hand({ order, onReorder, selected, onToggle, drawnCardId, hidden, virtualCard }: Props) {
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
-  );
+  // A drag starts only once the pointer has moved; a tap of any length selects the card.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const visible = order.filter((id) => !hidden.has(id));
+  const justDragged = useRef(false);
+
+  function toggle(id: CardId) {
+    // Ignore the click some browsers fire right after a drag ends.
+    if (justDragged.current) return;
+    onToggle(id);
+  }
+
+  function dragFinished() {
+    justDragged.current = true;
+    setTimeout(() => (justDragged.current = false), 250);
+  }
 
   function onDragEnd(e: DragEndEvent) {
+    dragFinished();
     if (!e.over || e.active.id === e.over.id) return;
     const from = order.indexOf(String(e.active.id));
     const to = order.indexOf(String(e.over.id));
@@ -56,11 +86,11 @@ export function Hand({ order, onReorder, selected, onToggle, drawnCardId, hidden
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} onDragCancel={dragFinished}>
       <SortableContext items={visible} strategy={rectSortingStrategy}>
         <div className="flex flex-wrap justify-center gap-y-3 pl-3 pt-3 sm:pl-4" aria-label={sq.game.hand}>
           {visible.map((id) => (
-            <SortableCard key={id} id={id} selected={selected.includes(id)} highlight={id === drawnCardId} onToggle={() => onToggle(id)} />
+            <SortableCard key={id} id={id} selected={selected.includes(id)} highlight={id === drawnCardId} onToggle={() => toggle(id)} />
           ))}
           {virtualCard && !hidden.has(virtualCard) && (
             <div className="-ml-3 flex flex-col items-center sm:-ml-4">

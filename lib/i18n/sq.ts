@@ -103,6 +103,8 @@ export const sq = {
     sortSuit: "Rendit sipas ngjyrës",
     sortRank: "Rendit sipas numrit",
     clearSelection: "Hiq zgjedhjen",
+    moveLeft: "Lëviz letrat e zgjedhura majtas",
+    moveRight: "Lëviz letrat e zgjedhura djathtas",
     table: "Tavolina",
     noMelds: "Ende asnjë letër në tavolinë.",
     meldOf: (name: string) => `${name}`,

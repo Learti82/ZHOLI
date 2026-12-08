@@ -16,7 +16,7 @@ import type { ClientAction, RoomView } from "@/lib/net/protocol";
 import { errorMessage, sq } from "@/lib/i18n/sq";
 import type { PublicGameView } from "@/lib/shared/types";
 import { CardBack, PlayingCard } from "./Card";
-import { Hand } from "./Hand";
+import { Hand, shiftSelected } from "./Hand";
 import { MeldView } from "./MeldView";
 import { Opponents } from "./Opponents";
 import { MatchEnd, RoundEndModal } from "./RoundEnd";
@@ -84,6 +84,11 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
 
   function toggle(id: CardId) {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  }
+
+  function moveSelection(dir: -1 | 1) {
+    const visible = order.filter((id) => !stagedCards.has(id));
+    setOrder([...shiftSelected(visible, new Set(selection), dir), ...order.filter((id) => stagedCards.has(id))]);
   }
 
   async function act(action: ClientAction, after?: () => void) {
@@ -291,6 +296,16 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
             </span>
           </span>
           <div className="flex gap-1">
+            {selection.length > 0 && (
+              <>
+                <button className="btn-secondary px-2.5 py-1 text-xs" aria-label={sq.game.moveLeft} title={sq.game.moveLeft} onClick={() => moveSelection(-1)}>
+                  ◀
+                </button>
+                <button className="btn-secondary px-2.5 py-1 text-xs" aria-label={sq.game.moveRight} title={sq.game.moveRight} onClick={() => moveSelection(1)}>
+                  ▶
+                </button>
+              </>
+            )}
             <button className="btn-secondary px-2 py-1 text-xs" onClick={() => setOrder(sortCards(cards, "suit"))}>
               {sq.game.sortSuit}
             </button>
