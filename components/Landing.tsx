@@ -1,14 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiPost, loadNickname, saveNickname } from "@/lib/client/api";
-import { useSession } from "@/lib/client/useSession";
-import { errorMessage, sq } from "@/lib/i18n/sq";
+import { loadIdentity, loadNickname, randomRoomCode, saveHostRecord, saveNickname } from "@/lib/client/storage";
+import { newHostRecord } from "@/lib/net/host";
+import { sq } from "@/lib/i18n/sq";
 import { ROOM_CODE_RE } from "@/lib/shared/types";
 
 export function Landing() {
   const router = useRouter();
-  const session = useSession();
   const [nickname, setNickname] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,32 +22,20 @@ export function Landing() {
   async function create() {
     if (!validName) return setError(sq.landing.nicknameRequired);
     setBusy(true);
-    setError(null);
     saveNickname(name);
-    const res = await apiPost<{ code: string }>("/api/rooms", { nickname: name });
-    if (res.ok) router.push(`/room/${res.code}`);
-    else {
-      setError(errorMessage(res.error));
-      setBusy(false);
-    }
+    const identity = await loadIdentity();
+    const roomCode = randomRoomCode();
+    saveHostRecord(roomCode, newHostRecord(roomCode, name, identity.dev, identity.keys));
+    router.push(`/room?c=${roomCode}`);
   }
 
-  async function join() {
+  function join() {
     const c = code.trim().toUpperCase();
     if (!validName) return setError(sq.landing.nicknameRequired);
     if (!ROOM_CODE_RE.test(c)) return setError(sq.landing.codeInvalid);
-    setBusy(true);
-    setError(null);
     saveNickname(name);
-    const res = await apiPost(`/api/rooms/${c}/join`, { nickname: name });
-    if (res.ok) router.push(`/room/${c}`);
-    else {
-      setError(errorMessage(res.error));
-      setBusy(false);
-    }
+    router.push(`/room?c=${c}`);
   }
-
-  const ready = session.status === "ready";
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-6 px-4 py-10">
@@ -69,7 +56,7 @@ export function Landing() {
             onChange={(e) => setNickname(e.target.value)}
           />
         </label>
-        <button className="btn-primary py-3 text-lg" disabled={!ready || busy} onClick={create}>
+        <button className="btn-primary py-3 text-lg" disabled={busy} onClick={create}>
           {sq.landing.createRoom}
         </button>
         <div className="flex items-center gap-3 text-sm text-white/60">
@@ -87,12 +74,10 @@ export function Landing() {
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             onKeyDown={(e) => e.key === "Enter" && join()}
           />
-          <button className="btn-secondary shrink-0" disabled={!ready || busy} onClick={join}>
+          <button className="btn-secondary shrink-0" disabled={busy} onClick={join}>
             {sq.landing.joinRoom}
           </button>
         </div>
-        {session.status === "loading" && <p className="text-sm text-white/60">{sq.common.connecting}</p>}
-        {session.status === "error" && <p className="text-sm text-red-300">{errorMessage(session.error)}</p>}
         {error && <p className="text-sm text-red-300">{error}</p>}
       </section>
 

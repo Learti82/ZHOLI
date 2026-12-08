@@ -1,30 +1,30 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { apiPost } from "@/lib/client/api";
-import type { LobbyPlayer, RoomInfo } from "@/lib/client/useRoom";
+import { roomLink } from "@/lib/client/storage";
+import type { ActResult } from "@/lib/net/host";
+import type { RoomView } from "@/lib/net/protocol";
 import { DEFAULT_CONFIG, totalRoundsFor } from "@/lib/engine";
 import { errorMessage, sq } from "@/lib/i18n/sq";
 
 interface Props {
-  code: string;
-  userId: string;
-  room: RoomInfo;
-  players: LobbyPlayer[];
-  onChanged: () => void;
+  view: RoomView;
+  onStart: () => Promise<ActResult>;
+  onLeave: () => Promise<void>;
 }
 
-export function Lobby({ code, userId, room, players, onChanged }: Props) {
+export function Lobby({ view, onStart, onLeave }: Props) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isHost = room.hostId === userId;
-  const n = players.length;
+  const { code, members } = view;
+  const isHost = view.role === "host";
+  const n = members.length;
   const canStart = isHost && n >= DEFAULT_CONFIG.minPlayers && n <= DEFAULT_CONFIG.maxPlayers;
 
   async function copy() {
-    const link = `${window.location.origin}/room/${code}`;
+    const link = roomLink(code);
     try {
       await navigator.clipboard.writeText(link);
     } catch {
@@ -34,14 +34,18 @@ export function Lobby({ code, userId, room, players, onChanged }: Props) {
     setTimeout(() => setCopied(false), 2000);
   }
 
-  async function run(path: string, after?: () => void) {
+  async function start() {
     setBusy(true);
     setError(null);
-    const res = await apiPost(path);
+    const res = await onStart();
     setBusy(false);
     if (!res.ok) setError(errorMessage(res.error));
-    else after?.();
-    onChanged();
+  }
+
+  async function leave() {
+    setBusy(true);
+    await onLeave();
+    router.push("/");
   }
 
   return (
@@ -54,6 +58,14 @@ export function Lobby({ code, userId, room, players, onChanged }: Props) {
       <section className="panel flex flex-col gap-3 p-5">
         <h2 className="font-semibold text-white/80">{sq.lobby.invite}</h2>
         <button className="btn-primary" onClick={copy}>{copied ? sq.lobby.copied : sq.lobby.copyLink}</button>
+        <a
+          className="btn-secondary"
+          target="_blank"
+          rel="noopener"
+          href={`https://wa.me/?text=${encodeURIComponent(sq.lobby.inviteText(typeof window === "undefined" ? "" : roomLink(code)))}`}
+        >
+          {sq.lobby.shareWhatsapp}
+        </a>
       </section>
 
       <section className="panel p-5">
@@ -62,13 +74,14 @@ export function Lobby({ code, userId, room, players, onChanged }: Props) {
           <span className="text-sm text-white/60">{n}/{DEFAULT_CONFIG.maxPlayers}</span>
         </h2>
         <ul className="flex flex-col gap-2">
-          {players.map((p) => (
-            <li key={p.playerId} className="flex items-center justify-between rounded-xl bg-white/10 px-4 py-2.5">
+          {members.map((p) => (
+            <li key={p.pid} className="flex items-center justify-between rounded-xl bg-white/10 px-4 py-2.5">
               <span className="font-medium">
-                {p.nickname}
-                {p.playerId === userId && <span className="ml-2 text-xs text-white/60">({sq.common.you})</span>}
+                {p.name}
+                {p.pid === view.me && <span className="ml-2 text-xs text-white/60">({sq.common.you})</span>}
+                {p.away && <span className="ml-2 text-xs text-amber-300">({sq.net.away})</span>}
               </span>
-              {p.playerId === room.hostId && <span className="rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-neutral-900">👑 {sq.common.host}</span>}
+              {p.isHost && <span className="rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-neutral-900">👑 {sq.common.host}</span>}
             </li>
           ))}
         </ul>
@@ -76,16 +89,19 @@ export function Lobby({ code, userId, room, players, onChanged }: Props) {
       </section>
 
       {isHost ? (
-        <button className="btn-primary py-3 text-lg" disabled={!canStart || busy} onClick={() => run(`/api/rooms/${code}/start`)}>
-          {sq.lobby.start}
-        </button>
+        <>
+          <p className="rounded-xl bg-sky-900/50 px-4 py-2 text-sm text-sky-100">{sq.lobby.hostNote}</p>
+          <button className="btn-primary py-3 text-lg" disabled={!canStart || busy} onClick={start}>
+            {sq.lobby.start}
+          </button>
+          {n < 2 && <p className="text-center text-sm text-white/60">{sq.lobby.needPlayers}</p>}
+        </>
       ) : (
         <p className="animate-pulse text-center text-white/80">{sq.lobby.waitingHost}</p>
       )}
-      {isHost && n < 2 && <p className="text-center text-sm text-white/60">{sq.lobby.needPlayers}</p>}
       {error && <p className="text-center text-sm text-red-300">{error}</p>}
-      <button className="btn-secondary" disabled={busy} onClick={() => run(`/api/rooms/${code}/leave`, () => router.push("/"))}>
-        {sq.lobby.leave}
+      <button className="btn-secondary" disabled={busy} onClick={leave}>
+        {isHost ? sq.lobby.closeRoom : sq.lobby.leave}
       </button>
     </main>
   );

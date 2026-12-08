@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { apiPost, loadNickname, saveNickname } from "@/lib/client/api";
-import { useRoom } from "@/lib/client/useRoom";
-import { useSession } from "@/lib/client/useSession";
+import { useSearchParams } from "next/navigation";
+import { loadHostRecord, loadNickname, saveNickname } from "@/lib/client/storage";
+import { useRoomConnection } from "@/lib/client/useRoomConnection";
 import { errorMessage, sq } from "@/lib/i18n/sq";
+import { ROOM_CODE_RE } from "@/lib/shared/types";
 import { Lobby } from "./lobby/Lobby";
 import { GameTable } from "./game/GameTable";
 
@@ -14,56 +14,77 @@ function Centered({ children }: { children: React.ReactNode }) {
 }
 
 export function RoomScreen() {
-  const params = useParams<{ code: string }>();
-  const code = (params.code ?? "").toUpperCase();
-  const session = useSession();
-  const userId = session.status === "ready" ? session.userId : null;
-  const { data, refresh } = useRoom(code, userId);
+  const params = useSearchParams();
+  const code = (params.get("c") ?? "").trim().toUpperCase();
+  const [name, setName] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
 
-  if (session.status === "error") {
+  useEffect(() => {
+    // The host (room creator) and returning players connect straight away.
+    const saved = loadNickname();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read localStorage after hydration
+    setName(saved || (loadHostRecord(code) ? "Hosti" : null));
+    setReady(true);
+  }, [code]);
+
+  const { view, act, startGame, leave } = useRoomConnection(ROOM_CODE_RE.test(code) ? code : "", name);
+
+  if (!ROOM_CODE_RE.test(code)) {
     return (
       <Centered>
-        <p className="text-red-300">{errorMessage(session.error)}</p>
+        <p className="text-red-300">{errorMessage("ROOM_NOT_FOUND")}</p>
         <Link className="btn-secondary" href="/">{sq.common.back}</Link>
       </Centered>
     );
   }
-  if (session.status === "loading" || data.status === "loading") {
-    return <Centered><p className="animate-pulse text-white/80">{sq.common.loading}</p></Centered>;
-  }
-  if (data.status === "error") {
+  if (!ready) return <Centered><p className="animate-pulse text-white/80">{sq.common.loading}</p></Centered>;
+  if (!name) return <JoinForm code={code} onJoin={(n) => { saveNickname(n); setName(n); }} />;
+  if (!view) return <Centered><p className="animate-pulse text-white/80">{sq.net.connecting}</p></Centered>;
+
+  if (view.connection === "closed" || view.connection === "rejected") {
     return (
       <Centered>
-        <p className="text-red-300">{errorMessage(data.error)}</p>
-        <button className="btn-secondary" onClick={() => void refresh()}>{sq.common.retry}</button>
+        <p className="text-red-300">{view.connection === "closed" ? sq.net.closed : errorMessage(view.error ?? undefined)}</p>
+        <Link className="btn-secondary" href="/">{sq.common.back}</Link>
       </Centered>
     );
   }
-  if (data.status === "not_member") {
-    return <JoinForm code={code} onJoined={() => void refresh()} />;
+  if (view.role !== "host" && view.version === 0 && view.members.length === 0) {
+    return (
+      <Centered>
+        <p className="animate-pulse text-white/80">{sq.net.waitingHost}</p>
+        <p className="font-mono text-2xl tracking-[0.3em] text-amber-300">{code}</p>
+        <Link className="text-sm text-white/60 underline" href="/">{sq.common.back}</Link>
+      </Centered>
+    );
   }
-  if (data.room.status === "lobby" || !data.game) {
-    return <Lobby code={code} userId={userId!} room={data.room} players={data.players} onChanged={() => void refresh()} />;
-  }
-  return <GameTable code={code} userId={userId!} roomId={data.room.id} game={data.game} gameVersion={data.gameVersion} hand={data.hand} refresh={refresh} />;
+
+  const banner =
+    view.connection === "host_offline" ? sq.net.hostOffline : view.connection === "connecting" ? sq.net.connecting : null;
+
+  return (
+    <>
+      {banner && <div className="bg-amber-500 px-3 py-1.5 text-center text-sm font-semibold text-neutral-900">{banner}</div>}
+      {view.status === "lobby" || !view.game ? (
+        <Lobby view={view} onStart={startGame} onLeave={leave} />
+      ) : (
+        <>
+          {view.role === "spectator" && <div className="bg-sky-600 px-3 py-1.5 text-center text-sm">{sq.net.spectator}</div>}
+          <GameTable code={code} userId={view.me ?? ""} game={view.game} gameVersion={view.version} hand={view.hand} act={act} />
+        </>
+      )}
+    </>
+  );
 }
 
-function JoinForm({ code, onJoined }: { code: string; onJoined: () => void }) {
+function JoinForm({ code, onJoin }: { code: string; onJoin: (name: string) => void }) {
   const [nickname, setNickname] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- read localStorage after hydration
-  useEffect(() => setNickname(loadNickname()), []);
 
-  async function join() {
+  function join() {
     const name = nickname.trim();
-    if (!name) return setError(sq.landing.nicknameRequired);
-    setBusy(true);
-    saveNickname(name);
-    const res = await apiPost(`/api/rooms/${code}/join`, { nickname: name });
-    setBusy(false);
-    if (res.ok) onJoined();
-    else setError(errorMessage(res.error));
+    if (!name || name.length > 20) return setError(sq.landing.nicknameRequired);
+    onJoin(name);
   }
 
   return (
@@ -74,7 +95,7 @@ function JoinForm({ code, onJoined }: { code: string; onJoined: () => void }) {
           {sq.lobby.code}: <span className="font-mono text-xl tracking-[0.3em] text-amber-300">{code}</span>
         </p>
         <input className="input" value={nickname} maxLength={20} placeholder={sq.landing.nicknamePlaceholder} onChange={(e) => setNickname(e.target.value)} onKeyDown={(e) => e.key === "Enter" && join()} />
-        <button className="btn-primary" disabled={busy} onClick={join}>{sq.lobby.join}</button>
+        <button className="btn-primary" onClick={join}>{sq.lobby.join}</button>
         {error && <p className="text-sm text-red-300">{error}</p>}
         <Link className="text-center text-sm text-white/60 underline" href="/">{sq.common.back}</Link>
       </div>

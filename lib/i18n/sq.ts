@@ -26,6 +26,15 @@ export const sq = {
     ],
   },
 
+  net: {
+    connecting: "Duke u lidhur me lojën…",
+    waitingHost: "Duke pritur hostin… (hosti duhet ta ketë faqen hapur)",
+    hostOffline: "Hosti nuk po përgjigjet. Loja vazhdon kur hosti kthehet.",
+    closed: "Hosti e mbylli dhomën.",
+    spectator: "Loja ka filluar — po e shikon si spektator.",
+    away: "larg",
+  },
+
   common: {
     loading: "Duke u ngarkuar…",
     connecting: "Duke u lidhur…",
@@ -54,6 +63,10 @@ export const sq = {
     joinTitle: "Hyr në lojë",
     join: "Hyr",
     notMember: "Nuk je në këtë dhomë ende.",
+    hostNote: "Ti je hosti: loja zhvillohet në pajisjen tënde. Mbaje këtë faqe hapur deri në fund të lojës.",
+    closeRoom: "Mbyll dhomën",
+    shareWhatsapp: "Dërgo në WhatsApp",
+    inviteText: (link: string) => `Eja luaj Zholi me mua! ${link}`,
   },
 
   game: {
@@ -171,12 +184,12 @@ export const sq = {
     NOT_IN_ROOM: "Nuk je në këtë dhomë.",
     NOT_ENOUGH_PLAYERS: "Duhen 2–6 lojtarë për të filluar.",
     GAME_NOT_STARTED: "Loja nuk ka filluar ende.",
-    CONFLICT: "Dikush tjetër luajti njëkohësisht — provo përsëri.",
+
     BAD_REQUEST: "Kërkesë e pavlefshme.",
-    UNAUTHORIZED: "Sesioni skadoi — rifresko faqen.",
-    SERVER_ERROR: "Gabim në server. Provo përsëri.",
-    NETWORK: "Nuk ka lidhje me serverin.",
-    CONFIG: "Supabase nuk është konfiguruar (shih README).",
+
+    SERVER_ERROR: "Diçka shkoi keq. Provo përsëri.",
+    NETWORK: "Nuk ka lidhje me lojën. Kontrollo internetin.",
+    TIMEOUT: "Hosti nuk u përgjigj. Provo përsëri.",
   } as Record<string, string>,
 };
 

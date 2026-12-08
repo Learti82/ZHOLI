@@ -1,11 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import { serverNow } from "@/lib/client/api";
+import { hostNow } from "@/lib/net/clock";
 
 export function useSecondsLeft(deadline: number | null): number | null {
-  const [now, setNow] = useState(() => serverNow());
+  const [now, setNow] = useState(() => hostNow());
   useEffect(() => {
-    const t = setInterval(() => setNow(serverNow()), 250);
+    const t = setInterval(() => setNow(hostNow()), 250);
     return () => clearInterval(t);
   }, []);
   if (deadline === null) return null;
@@ -13,7 +13,7 @@ export function useSecondsLeft(deadline: number | null): number | null {
 }
 
 export function TurnTimer({ deadline, total }: { deadline: number; total: number }) {
-  const left = useSecondsLeft(deadline) ?? 0;
+  const left = Math.min(total, useSecondsLeft(deadline) ?? 0);
   const pct = Math.min(100, (left / total) * 100);
   const color = left <= 10 ? "bg-red-500" : left <= 25 ? "bg-amber-400" : "bg-emerald-400";
   return (

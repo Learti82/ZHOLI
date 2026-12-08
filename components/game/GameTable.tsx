@@ -1,20 +1,18 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DEFAULT_CONFIG,
   handCardValue,
   meldValue,
   resolveMeld,
   resolveMelds,
-  type Action,
   type CardId,
 } from "@/lib/engine";
-import { apiPost } from "@/lib/client/api";
 import { sortCards } from "@/lib/client/cards";
-import { useAutoTick } from "@/lib/client/useAutoTick";
 import { useEventLog } from "@/lib/client/useEventLog";
 import { useHandOrder } from "@/lib/client/useHandOrder";
-import type { MyHand } from "@/lib/client/useRoom";
+import type { ActResult } from "@/lib/net/host";
+import type { ClientAction, RoomView } from "@/lib/net/protocol";
 import { errorMessage, sq } from "@/lib/i18n/sq";
 import type { PublicGameView } from "@/lib/shared/types";
 import { CardBack, PlayingCard } from "./Card";
@@ -25,23 +23,19 @@ import { MatchEnd, RoundEndModal } from "./RoundEnd";
 import { Modal, ScoreTable } from "./Scoreboard";
 import { TurnTimer } from "./TurnTimer";
 
-type PlayerAction = Extract<Action, { playerId: string }>;
-/** Actions as sent by the client: the server fills in playerId from the session. */
-type ClientAction = PlayerAction extends infer A ? (A extends PlayerAction ? Omit<A, "playerId"> : never) : never;
 
 interface Props {
   code: string;
   userId: string;
-  roomId: string;
   game: PublicGameView;
   gameVersion: number;
-  hand: MyHand | null;
-  refresh: () => Promise<void>;
+  hand: RoomView["hand"];
+  act: (action: ClientAction) => Promise<ActResult>;
 }
 
-export function GameTable({ code, userId, roomId, game, gameVersion, hand, refresh }: Props) {
+export function GameTable({ code, userId, game, gameVersion, hand, act: send }: Props) {
   const cards = useMemo(() => hand?.cards ?? [], [hand]);
-  const [order, setOrder] = useHandOrder(roomId, cards);
+  const [order, setOrder] = useHandOrder(code, cards);
   const [selected, setSelected] = useState<CardId[]>([]);
   const [staged, setStaged] = useState<CardId[][]>([]);
   const [useDiscard, setUseDiscard] = useState(false);
@@ -49,8 +43,6 @@ export function GameTable({ code, userId, roomId, game, gameVersion, hand, refre
   const [error, setError] = useState<string | null>(null);
   const [showScores, setShowScores] = useState(false);
 
-  const onTick = useCallback(() => void refresh(), [refresh]);
-  useAutoTick(code, game, userId, onTick);
   const log = useEventLog(game, gameVersion);
 
   useEffect(() => {
@@ -97,11 +89,10 @@ export function GameTable({ code, userId, roomId, game, gameVersion, hand, refre
   async function act(action: ClientAction, after?: () => void) {
     if (busy) return;
     setBusy(true);
-    const res = await apiPost(`/api/rooms/${code}/action`, action);
+    const res = await send(action);
     setBusy(false);
     if (!res.ok) setError(errorMessage(res.error));
     else after?.();
-    await refresh();
   }
 
   const clearAll = () => {

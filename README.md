@@ -1,117 +1,88 @@
 # Zholi — online
 
 A real-time, multiplayer **Zholi** (Albanian rummy) for 2–6 friends in the browser. One player
-creates a room and shares the link; everyone else joins with a nickname (no signup).
-The whole UI is in Albanian.
+creates a room and sends the link (or the 6-character code) by WhatsApp or Viber. Everyone else
+opens it, types a name and plays. No accounts are needed, and the whole UI is in Albanian.
 
-**Stack:** Next.js (App Router, TypeScript strict) · Tailwind CSS · Supabase (Postgres, Realtime,
-anonymous auth) · Vitest · deploys to Vercel.
-
----
-
-## Cost: everything runs on free tiers
-
-| Service | Plan | What we use | Free-tier limits that matter |
-|---|---|---|---|
-| **Supabase** | Free | Postgres, Realtime, anonymous sign-ins | 500 MB DB, 200 concurrent realtime connections, 2 M realtime messages/month, 50 k monthly active users. **A free project pauses after 7 days without activity**: open the dashboard and click *Restore* (free). |
-| **Vercel** | Hobby | Hosting + API routes | Free for personal, non-commercial use. No cron jobs or paid add-ons are needed. |
-
-You never need a credit card for either. To keep the database small, rooms that have been idle
-for 3 days are deleted automatically whenever a new room is created.
+**Free, with no server and no database.** It works like *Pronat e Kosovës* (monopoly-kosova): the
+site is just static files on Vercel, and players connect through free public MQTT relays.
 
 ---
 
-## Deploy (step by step)
+## How online play works
 
-### 1. Supabase project
-1. Create an account at <https://supabase.com> and click **New project**, choosing the **Free** plan
-   and the region closest to your players. Save the database password somewhere.
-2. **Enable anonymous sign-ins:** *Authentication → Sign In / Providers → Allow anonymous sign-ins* → on → Save.
-3. **Create the tables:** open *SQL Editor → New query*, paste the full contents of
-   [`supabase/migrations/20261208000000_init.sql`](supabase/migrations/20261208000000_init.sql) and click **Run**.
-   - *Alternative (CLI):* `npx supabase login`, `npx supabase link --project-ref <ref>`, then `npx supabase db push`.
-4. **Copy the keys:** *Project Settings → API Keys*. You need:
-   - the Project URL (`https://<ref>.supabase.co`),
-   - the **Publishable** key (`sb_publishable_…`),
-   - the **Secret** key (`sb_secret_…`). This one is server-only; never expose it.
+```
+ Host's browser (the room creator)              Players' browsers
+ ┌──────────────────────────────┐               ┌───────────────────────┐
+ │ game engine (rules)          │◀── actions ───│ "draw", "discard"…    │
+ │ deck, every hand             │   (encrypted) │                       │
+ │ 60 s turn timer              │── public ────▶│ table, scores, turn   │
+ │ saved in localStorage        │── your hand ─▶│ your cards only       │
+ └──────────────────────────────┘  (encrypted)  └───────────────────────┘
+                 ▲                                        ▲
+                 └──── wss:// public MQTT relays (3 at once) ────┘
+             broker.emqx.io · broker.hivemq.com · mqtt.eclipseprojects.io
+```
 
-   (Older projects show `anon` and `service_role` keys instead. Those work too; see `.env.example`.)
+- **The host's device runs the game.** Every move is checked by the same pure rules engine
+  (`lib/engine`). A player's browser only sends a request, and the host accepts or rejects it.
+- **Hands stay secret.** Every device has its own key pair (ECDH P-256). Each hand is encrypted
+  (AES-GCM) for its owner only, so other players and anyone else on the relay see only scrambled
+  data. Moves are encrypted too, so nobody can play on someone else's behalf.
+- **Three relays are used at once**, the same ones as monopoly-kosova. As long as one works, the
+  game continues. Every phone connects outward over secure WebSockets, so it works on mobile data
+  and on any Wi-Fi.
+- **Refreshing is safe.**
+  - The host's full game is saved in their browser, so reloading the page carries on where it left off.
+  - A player who refreshes gets their seat and cards back.
+  - A player who switches device can take back their seat by typing the same name once their old
+    seat shows as away (after about 25 s).
+- **What to know:** the host must keep the page open (a "keep screen on" request is made
+  automatically). If the host disappears, the game pauses and continues when they come back.
+  Since the host's browser holds the deck, the host could in theory dig it out with developer
+  tools. The game never shows it.
 
-### 2. Vercel
-1. Push this repository to GitHub, then go to <https://vercel.com/new> and import it. Choose the **Hobby** plan.
-2. Under *Environment Variables* add:
+---
 
-   | Name | Value |
-   |---|---|
-   | `NEXT_PUBLIC_SUPABASE_URL` | Project URL |
-   | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key |
-   | `SUPABASE_SECRET_KEY` | Secret key |
+## Deploy (free)
 
-3. Click **Deploy**. Open the URL, create a room and share the link.
-4. (Optional) In Supabase *Authentication → URL Configuration*, set *Site URL* to your Vercel URL.
+The site is a static export (`output: "export"`). There are no environment variables to set.
+
+**Vercel:** import the GitHub repo at <https://vercel.com/new> (Hobby plan, free) and press
+**Deploy**. Next.js is detected automatically. Every push to the branch redeploys.
+
+GitHub Pages or any static host works too: run `npm run build` and upload the `out/` folder.
 
 ---
 
 ## Local development
 
-Requirements: Node 20+, and Docker if you want a local Supabase.
-
 ```bash
 npm install
-npx supabase start          # local Supabase in Docker; prints URL + keys
-cp .env.example .env.local  # fill in the values printed above
-npm run dev                 # http://localhost:3000
+npm run dev        # http://localhost:3000 (uses the public relays)
 ```
 
-`supabase/config.jsonc` already enables anonymous sign-ins for the local stack. To test with
-several players, open a second browser profile or a private window (each one is a separate player).
+To play against yourself, open a second browser profile or a private window. Each one is a
+separate player.
+
+To use your own relay instead of the public ones (for example offline testing), run Mosquitto
+with a WebSocket listener and set `NEXT_PUBLIC_MQTT_BROKERS=ws://127.0.0.1:9001` (comma-separated
+for several).
 
 | Script | What it does |
 |---|---|
-| `npm test` | Unit tests: engine rules, full-match simulations, server service layer |
+| `npm test` | Unit tests. Rules engine: the required cases, plus full simulated matches for 2–6 players. Online protocol: join, hidden hands, forged moves, timeouts, reconnects, host reload. |
 | `npm run typecheck` | `next typegen` + `tsc --noEmit` |
 | `npm run lint` | ESLint |
-| `npm run test:sql` | Runs the migration + RLS tests against any Postgres (`PGHOST`/`PGPORT`/`PGUSER` env) |
-| `npx tsx --env-file=.env.local scripts/rig-hand.ts CODE TS#0 JS#0 …` | **Local only.** Gives the current player a chosen hand, for UI testing |
-
----
-
-## Architecture
+| `npm run build` | Static site in `out/` |
 
 ```
-Browser ──POST /api/rooms/[code]/action──▶ Next.js route handler (Vercel)
-   ▲                                          │ verify Supabase JWT
-   │                                          │ load full state (service role)
-   │                                          │ engine.applyAction(state, action)  ← pure, rules only
-   │                                          ▼ commit_game_state(version check, one transaction)
-   └──── Supabase Realtime ◀── games (public projection) + hands (one row per player, RLS)
-```
-
-- **Server-authoritative.** The client only sends intents (`DRAW_DECK`, `OPEN`, `DISCARD`…).
-  Every one is validated by the engine on the server. The player id always comes from the
-  verified session, never from the request body.
-- **Hidden information stays hidden.**
-  - `game_secrets` holds the deck order, every hand and the RNG seed. It has RLS on and no
-    policies, so only the service role can read it.
-  - `hands` is readable only by its owner (`player_id = auth.uid()`).
-  - `games.public_state` has hand *counts*, melds, the top discard, scores and the turn.
-    Clients have no write access to any table.
-- **Optimistic concurrency.** Each commit checks the `version` column. If a concurrent write won,
-  the server reloads and retries.
-- **Turn timer without cron.** The deadline is stored with the game. When it passes, any client in
-  the room calls `/tick`, and the server re-checks the clock before auto-playing
-  (auto-draw + discard the drawn card).
-- **Reconnect.** The anonymous session persists in localStorage, so a refresh brings the same
-  user back to the same seat and hand. The hand *order* you arrange is saved locally.
-
-```
-lib/engine/        pure rules: types, config, cards, rng, melds, scoring, engine, projection (+ tests)
-lib/server/        service layer (rooms, start, actions, tick), Supabase + in-memory repos, validation
-lib/client/        browser hooks: session, room data/realtime, auto-tick, hand order, event log
+lib/engine/        pure rules: cards, melds, scoring, turns, rounds, match (+ tests)
+lib/net/           online play: MQTT bus, encryption, host controller, player controller (+ tests)
+lib/client/        browser glue: device identity, saved host game, hand order, event log
 lib/i18n/sq.ts     every user-facing string (Albanian)
 components/        Landing, RoomScreen, lobby/, game/ (table, hand, melds, modals)
-app/api/rooms/…    route handlers
-supabase/          migrations, local config, SQL/RLS tests
+app/               /  and  /room?c=CODE
 ```
 
 ---
@@ -151,4 +122,5 @@ supabase/          migrations, local config, SQL/RLS tests
     or your highest non-joker if the drawn card is gone.
 15. The round-1 starter is random. Between rounds the host can continue, or it continues
     automatically after 30 s.
-16. Joining is locked once the game starts. Disconnected players keep their seat; their turns time out.
+16. Players who join after the start watch as spectators. A disconnected player keeps their seat
+    and their turns time out.
