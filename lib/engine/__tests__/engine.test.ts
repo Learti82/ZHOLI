@@ -269,6 +269,23 @@ describe("closing & scoring", () => {
     expect(res.han).toBe(false);
     expect(res.entries.map((e) => e.points)).toEqual([-50, 44, 100]);
   });
+  it("no Han when the closing move itself is a lay-off on the opponent's meld", () => {
+    const s = setup({ hands: [[...RUN30, ...SET21, c("8C")], cs("9D", "AS")], phase: "play", openings: [null, 70], firstOpeningValue: 50 });
+    s.melds = [{ id: "m9", owner: "p1", kind: "set", rank: 8, cards: cs("8S", "8H", "8D").map((id) => ({ id, pos: 8 })) }];
+    let r = ok(act(s, { type: "OPEN", playerId: "p0", melds: [RUN30, SET21] }));
+    r = ok(act(r, { type: "LAY_OFF", playerId: "p0", meldId: "m9", cards: cs("8C") }));
+    expect(r.status).toBe("round_over");
+    expect(r.results[0].han).toBe(false);
+    expect(r.results[0].entries.map((e) => e.points)).toEqual([-50, 19]);
+  });
+  it("no Han after taking the discard to open, then selling a card to the opponent", () => {
+    const s = setup({ hands: [[...cs("TS", "JS"), ...SET21, c("8C")], cs("9D", "AS")], discard: cs("QS"), openings: [null, 70], firstOpeningValue: 50 });
+    s.melds = [{ id: "m9", owner: "p1", kind: "set", rank: 8, cards: cs("8S", "8H", "8D").map((id) => ({ id, pos: 8 })) }];
+    let r = ok(act(s, { type: "TAKE_DISCARD_AND_OPEN", playerId: "p0", melds: [cs("TS", "JS", "QS"), SET21] }));
+    r = ok(act(r, { type: "LAY_OFF", playerId: "p0", meldId: "m9", cards: cs("8C") }));
+    expect(r.results[0]).toMatchObject({ winnerId: "p0", han: false });
+    expect(r.results[0].entries[0].points).toBe(-50);
+  });
   it("a player who opened on an earlier turn does not get Han", () => {
     const s = setup({ hands: [cs("4H"), FILLER], phase: "play", openings: [55, null] });
     const r = ok(act(s, { type: "DISCARD", playerId: "p0", cardId: c("4H") }));

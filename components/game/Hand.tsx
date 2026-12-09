@@ -59,6 +59,8 @@ export type DropTarget = { kind: "card"; id: CardId } | { kind: "discard" } | { 
 export const DROP_DISCARD = "drop:discard";
 export const DROP_TABLE = "drop:table";
 export const DROP_MELD = "drop:meld:";
+/** The hand itself: it stays on top of the page (sticky), so a finger over it always means "reorder". */
+export const DROP_HAND = "drop:hand";
 
 export function dropTarget(overId: string | number | undefined | null): DropTarget | null {
   if (overId == null) return null;
@@ -70,17 +72,19 @@ export function dropTarget(overId: string | number | undefined | null): DropTarg
 }
 
 /**
- * Drop zones (pile, melds, table) win when the pointer is inside them, the most
- * specific first; otherwise the card is reordered next to the nearest card.
+ * Over the hand, the card is reordered next to the nearest card. The hand is pinned
+ * to the bottom of the screen over the table, so it must win over the zones under it.
+ * Elsewhere, drop zones (meld, pile, table) win when the pointer is inside them,
+ * the most specific first.
  */
 export const handCollision: CollisionDetection = (args) => {
   const isZone = (id: string | number) => String(id).startsWith("drop:");
+  const reorder = () => closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => !isZone(c.id)) });
+  const hits = pointerWithin(args).filter((c) => isZone(c.id));
+  if (hits.some((c) => c.id === DROP_HAND)) return reorder();
   const rank = (id: string | number) => (String(id).startsWith(DROP_MELD) ? 0 : String(id) === DROP_DISCARD ? 1 : 2);
-  const zones = pointerWithin(args)
-    .filter((c) => isZone(c.id))
-    .sort((a, b) => rank(a.id) - rank(b.id));
-  if (zones.length) return zones;
-  return closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => !isZone(c.id)) });
+  const zones = hits.sort((a, b) => rank(a.id) - rank(b.id));
+  return zones.length ? zones : reorder();
 };
 
 /** The cards are dragged inside the table's DndContext, so they can be dropped on the pile or a meld. */
@@ -111,10 +115,23 @@ export function Hand({ order, selected, onToggle, drawnCardId, hidden, virtualCa
 }
 
 /** A place on the table a hand card can be dropped on; glows while a card is over it. */
-export function DropZone({ id, disabled, className = "", children }: { id: string; disabled?: boolean; className?: string; children: React.ReactNode }) {
+export function DropZone({
+  id,
+  disabled,
+  quiet,
+  className = "",
+  children,
+}: {
+  id: string;
+  disabled?: boolean;
+  /** No glow while a card is over it (the hand: reordering already shows where the card goes). */
+  quiet?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) {
   const { setNodeRef, isOver } = useDroppable({ id, disabled });
   return (
-    <div ref={setNodeRef} className={`${className} rounded-xl transition ${isOver ? "bg-amber-300/25 ring-2 ring-amber-300" : ""}`}>
+    <div ref={setNodeRef} className={`${className} rounded-xl transition ${isOver && !quiet ? "bg-amber-300/25 ring-2 ring-amber-300" : ""}`}>
       {children}
     </div>
   );

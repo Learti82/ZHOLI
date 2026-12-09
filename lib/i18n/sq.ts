@@ -29,6 +29,11 @@ export const sq = {
     ],
   },
 
+  update: {
+    text: "Ka dalë një version i ri i lojës. Rifresko faqen që të luash me rregullat e reja.",
+    reload: "Rifresko",
+  },
+
   net: {
     connecting: "Duke u lidhur me lojën…",
     waitingHost: "Duke pritur hostin… (hosti duhet ta ketë faqen hapur)",

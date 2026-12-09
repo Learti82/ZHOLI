@@ -20,7 +20,7 @@ import type { ClientAction, RoomView } from "@/lib/net/protocol";
 import { errorMessage, sq } from "@/lib/i18n/sq";
 import type { PublicGameView } from "@/lib/shared/types";
 import { CardBack, PlayingCard } from "./Card";
-import { DROP_DISCARD, DROP_MELD, DROP_TABLE, DropZone, dropTarget, Hand, handCollision, shiftSelected } from "./Hand";
+import { DROP_DISCARD, DROP_HAND, DROP_MELD, DROP_TABLE, DropZone, dropTarget, Hand, handCollision, shiftSelected } from "./Hand";
 import { MeldView } from "./MeldView";
 import { Opponents } from "./Opponents";
 import { MatchEnd, RoundEndModal } from "./RoundEnd";
@@ -389,7 +389,7 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
       </section>
 
       {/* My hand */}
-      <section className="panel sticky bottom-0 z-20 mt-auto bg-[#0b3d2a]/95 p-2 pb-3">
+      <DropZone id={DROP_HAND} quiet className="panel sticky bottom-0 z-20 mt-auto bg-[#0b3d2a]/95 p-2 pb-3">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2 px-1">
           <span className="text-sm font-semibold">
             {sq.game.hand} · {cards.length}
@@ -425,7 +425,7 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
           hidden={stagedCards}
           virtualCard={virtualCard}
         />
-      </section>
+      </DropZone>
 
       <ul className="flex flex-col gap-0.5 px-2 text-xs text-white/70 sm:hidden">
         {log.slice(-2).map((l, i) => (
