@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { DndContext, MeasuringStrategy, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import {
   DEFAULT_CONFIG,
   handCardValue,
+  jokerSwapIndex,
+  layOffCards,
   meldValue,
   resolveMeld,
   resolveMelds,
@@ -45,6 +47,8 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
   const [error, setError] = useState<string | null>(null);
   const [showScores, setShowScores] = useState(false);
   const [dragging, setDragging] = useState(false);
+  /** A card dropped on a meld where it could either be added or take the joker: the player picks. */
+  const [choice, setChoice] = useState<{ meldId: string; cardId: CardId } | null>(null);
   const justDragged = useRef(false);
   // A drag starts only once the pointer has moved; a tap of any length selects the card.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
@@ -87,6 +91,10 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
   const canMeld = playPhase && opened && !!preview;
   const canLayOff = playPhase && opened && selection.length > 0;
   const canDiscard = playPhase && selection.length === 1 && selection[0] !== virtualCard;
+  // Melds whose joker the one selected card can take.
+  const swapMelds =
+    playPhase && opened && selection.length === 1 ? game.melds.filter((m) => jokerSwapIndex(m, selection[0]) >= 0) : [];
+  const ownerName = (id: string) => game.players.find((p) => p.id === id)?.name ?? "?";
 
   function toggle(id: CardId) {
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -111,6 +119,22 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
     setStaged([]);
     setUseDiscard(false);
   };
+
+  function swapJoker(meldId: string, cardId: CardId) {
+    setChoice(null);
+    void act({ type: "SWAP_JOKER", meldId, cardId }, () => setSelected([]));
+  }
+
+  /** Cards dropped on (or sent to) a meld: lay them off, or take the joker with a single card. */
+  function toMeld(meldId: string, group: CardId[]) {
+    const meld = game.melds.find((m) => m.id === meldId);
+    if (meld && opened && group.length === 1 && jokerSwapIndex(meld, group[0]) >= 0) {
+      // Both moves possible (e.g. a set with room left): ask; otherwise just take the joker.
+      if (layOffCards(meld, group, DEFAULT_CONFIG)) return setChoice({ meldId, cardId: group[0] });
+      return swapJoker(meldId, group[0]);
+    }
+    void act({ type: "LAY_OFF", meldId, cards: group }, () => setSelected([]));
+  }
 
   function discard(id: CardId) {
     if (!isMyTurn) return setError(errorMessage("NOT_YOUR_TURN"));
@@ -142,7 +166,7 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
       const to = order.indexOf(target.id);
       if (from >= 0 && to >= 0 && from !== to) setOrder(arrayMove(order, from, to));
     } else if (target.kind === "discard") discard(id);
-    else if (target.kind === "meld") void act({ type: "LAY_OFF", meldId: target.meldId, cards: group }, () => setSelected([]));
+    else if (target.kind === "meld") toMeld(target.meldId, group);
     else meldGroup(group);
   }
 
@@ -183,7 +207,14 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
         : sq.game.discard;
 
   return (
-    <DndContext sensors={sensors} collisionDetection={handCollision} onDragStart={() => setDragging(true)} onDragEnd={onDragEnd} onDragCancel={() => setDragging(false)}>
+    <DndContext
+      sensors={sensors}
+      // Re-measure drop targets during the drag: the page may have scrolled since they were measured.
+      measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+      // The hand sits at the bottom edge on phones: only scroll the page when the finger
+      // reaches the very edge, not as soon as a drag starts from the hand.
+      autoScroll={{ threshold: { x: 0, y: 0.06 } }}
+      collisionDetection={handCollision} onDragStart={() => setDragging(true)} onDragEnd={onDragEnd} onDragCancel={() => setDragging(false)}>
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-2 px-1 pb-2 pt-2 sm:px-3">
       {/* Top bar */}
       <header className="flex flex-wrap items-center justify-between gap-2 px-2">
@@ -240,7 +271,7 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
       </section>
 
       {/* Table melds */}
-      <DropZone id={DROP_TABLE} className="panel min-h-24 p-2">
+      <DropZone id={DROP_TABLE} className="panel relative min-h-24 p-2 pb-6">
         <h3 className="mb-1 px-1 text-xs uppercase tracking-wider text-white/60">
           {sq.game.table}
           {canLayOff && <span className="ml-2 normal-case tracking-normal text-amber-300">— {sq.game.layOffHint}</span>}
@@ -256,8 +287,9 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
                   <DropZone key={m.id} id={`${DROP_MELD}${m.id}`}>
                     <MeldView
                       meld={m}
-                      onClick={canLayOff ? () => void act({ type: "LAY_OFF", meldId: m.id, cards: selection }, () => setSelected([])) : undefined}
+                      onClick={canLayOff ? () => toMeld(m.id, selection) : undefined}
                       active={canLayOff}
+                      swap={swapMelds.includes(m)}
                     />
                   </DropZone>
                 ))}
@@ -265,7 +297,12 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
             ))}
           </div>
         )}
-        {dragging && <p className="px-1 pt-1 text-xs text-amber-200">{sq.game.dropOnTableHint}</p>}
+        {/* An overlay, not a new line: the layout must not move under the finger mid-drag. */}
+        {dragging && (
+          <p className="pointer-events-none absolute inset-x-2 bottom-1 rounded bg-black/60 px-2 py-0.5 text-[11px] text-amber-200">
+            {sq.game.dropOnTableHint}
+          </p>
+        )}
       </DropZone>
 
       {/* Opening staging (only before opening) */}
@@ -334,6 +371,11 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
             {sq.game.meld}
           </button>
         )}
+        {swapMelds.map((m) => (
+          <button key={m.id} className="btn-primary" disabled={busy} onClick={() => swapJoker(m.id, selection[0])}>
+            {swapMelds.length > 1 ? sq.game.swapJokerFrom(ownerName(m.owner)) : sq.game.swapJoker}
+          </button>
+        ))}
         {canDiscard && (
           <button className="btn-danger" disabled={busy} onClick={() => void act({ type: "DISCARD", cardId: selection[0] }, () => setSelected([]))}>
             {sq.game.discardBtn}
@@ -395,6 +437,27 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
         <div className="fixed inset-x-0 top-3 z-50 mx-auto w-fit max-w-[90vw] rounded-xl bg-red-600 px-4 py-2 font-semibold shadow-xl" role="alert">
           {error}
         </div>
+      )}
+
+      {choice && (
+        <Modal title={sq.game.swapOrAddTitle} onClose={() => setChoice(null)}>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button className="btn-primary flex-1" disabled={busy} onClick={() => swapJoker(choice.meldId, choice.cardId)}>
+              {sq.game.swapJoker}
+            </button>
+            <button
+              className="btn-secondary flex-1"
+              disabled={busy}
+              onClick={() => {
+                const { meldId, cardId } = choice;
+                setChoice(null);
+                void act({ type: "LAY_OFF", meldId, cards: [cardId] }, () => setSelected([]));
+              }}
+            >
+              {sq.game.addToMeld}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {showScores && (

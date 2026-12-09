@@ -80,6 +80,12 @@ describe("bot decisions", () => {
     expect(zholiBotAction(last, "p0")).toEqual({ type: "DISCARD", playerId: "p0", cardId: "JK#0" });
   });
 
+  it("takes a joker from the table when it holds the card the joker stands for", () => {
+    const s = rig(["9D#1", "2S#0", "KH#0"], "play", { openings: { p0: 60, p1: 55 } });
+    s.melds = [{ id: "m1", owner: "p1", kind: "run", suit: "D", cards: [{ id: "8D#0", pos: 8 }, { id: "JK#0", pos: 9 }, { id: "TD#0", pos: 10 }] }];
+    expect(zholiBotAction(s, "p0")).toEqual({ type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: "9D#1" });
+  });
+
   it("waits when it is not its turn", () => {
     const s = rig(["2S#0"], "play");
     expect(zholiBotAction(s, "p1")).toBeNull();

@@ -15,7 +15,7 @@ export interface GameConfig {
   starterExtraCards: number;
   /** Opening threshold for the first opener of a round. */
   firstOpeningThreshold: number;
-  /** nextThreshold = lastOpeningValue + openingIncrement */
+  /** After the round's first opening, everyone else needs firstOpeningValue + openingIncrement. */
   openingIncrement: number;
   /** Minimum non-joker cards a meld must contain. */
   minNaturalsInMeld: number;
@@ -60,10 +60,13 @@ export const DEFAULT_CONFIG: GameConfig = {
   roundBreakSeconds: 30,
 };
 
-/** Opening threshold rule: configurable, default lastOpeningValue + 1. */
-export function nextThreshold(lastOpeningValue: number | null, config: GameConfig): number {
-  if (lastOpeningValue === null) return config.firstOpeningThreshold;
-  return lastOpeningValue + config.openingIncrement;
+/**
+ * Opening threshold: 51 until someone opens; then the first opening + 1 for everyone
+ * else, for the rest of the round (later, bigger openings don't raise it).
+ */
+export function nextThreshold(firstOpeningValue: number | null, config: GameConfig): number {
+  if (firstOpeningValue === null) return config.firstOpeningThreshold;
+  return firstOpeningValue + config.openingIncrement;
 }
 
 export function totalRoundsFor(playerCount: number, config: GameConfig): number {

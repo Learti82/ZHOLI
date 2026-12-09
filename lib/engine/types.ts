@@ -54,6 +54,8 @@ export interface TurnState {
   takenDiscardId: CardId | null;
   /** Whether the player opened during this turn (needed for Han detection). */
   openedThisTurn: boolean;
+  /** Whether the player put cards on another player's meld this turn (then a close is not Han). */
+  usedOthersMelds: boolean;
   deadline: number;
 }
 
@@ -97,7 +99,8 @@ export interface GameState {
   meldSeq: number;
   /** Opening value per player for the current round; null = not opened. */
   openings: Record<PlayerId, number | null>;
-  lastOpeningValue: number | null;
+  /** Value of the round's first opening; it alone sets the threshold for the others. */
+  firstOpeningValue: number | null;
   reshuffles: number;
   turn: TurnState;
   results: RoundResult[];
@@ -114,6 +117,8 @@ export type Action =
   | { type: "OPEN"; playerId: PlayerId; melds: MeldSpec[] }
   | { type: "MELD"; playerId: PlayerId; melds: MeldSpec[] }
   | { type: "LAY_OFF"; playerId: PlayerId; meldId: string; cards: CardId[] }
+  /** Put a natural card from the hand in place of the joker that stands for it, and take the joker. */
+  | { type: "SWAP_JOKER"; playerId: PlayerId; meldId: string; cardId: CardId }
   | { type: "DISCARD"; playerId: PlayerId; cardId: CardId }
   | { type: "TIMEOUT" }
   | { type: "NEXT_ROUND"; playerId: PlayerId };
@@ -126,6 +131,7 @@ export type GameEvent =
   | { type: "opened"; playerId: PlayerId; value: number }
   | { type: "melded"; playerId: PlayerId; meldIds: string[] }
   | { type: "laid_off"; playerId: PlayerId; meldId: string; cards: CardId[] }
+  | { type: "swapped_joker"; playerId: PlayerId; meldId: string; cardId: CardId; jokerId: CardId }
   | { type: "discarded"; playerId: PlayerId; cardId: CardId }
   | { type: "reshuffled" }
   | { type: "timed_out"; playerId: PlayerId }
@@ -148,6 +154,7 @@ export type ErrorCode =
   | "DISCARD_CARD_NOT_USED"
   | "MELD_NOT_FOUND"
   | "INVALID_LAYOFF"
+  | "INVALID_JOKER_SWAP"
   | "NOT_TIMED_OUT"
   | "NOT_HOST"
   | "ROUND_NOT_OVER";

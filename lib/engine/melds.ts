@@ -131,6 +131,24 @@ export function layOffCards(
   return placeRun(naturals, jokers, meld.cards, config);
 }
 
+/**
+ * Index of the joker in `meld` that the natural card `cardId` can replace, or -1.
+ * Run: the joker standing at that card's position (an ace fits at 1 or 14).
+ * Set: any joker, if the card has the set's rank and a suit not already in it.
+ */
+export function jokerSwapIndex(meld: Pick<TableMeld, "kind" | "suit" | "rank" | "cards">, cardId: CardId): number {
+  const c = parseCard(cardId);
+  if (c.joker) return -1;
+  if (meld.kind === "set") {
+    if (c.rank !== meld.rank) return -1;
+    const suits = meld.cards.filter((m) => !isJoker(m.id)).map((m) => (parseCard(m.id) as Natural).suit);
+    if (suits.includes(c.suit)) return -1;
+    return meld.cards.findIndex((m) => isJoker(m.id));
+  }
+  if (c.suit !== meld.suit) return -1;
+  return meld.cards.findIndex((m) => isJoker(m.id) && (m.pos === c.rank || (c.rank === 1 && m.pos === 14)));
+}
+
 export function meldCardsValue(kind: "run" | "set", cards: readonly MeldCard[], rank?: Rank): number {
   if (kind === "set") return cards.length * rankValue(rank!);
   return cards.reduce((sum, c) => sum + runPositionValue(c.pos), 0);

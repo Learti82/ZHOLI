@@ -18,6 +18,8 @@ export function describeEvent(e: GameEvent, name: (id: string) => string): strin
       return null; // "opened" already covers the opening melds; plain melds are visible on the table
     case "laid_off":
       return sq.events.laid_off(name(e.playerId));
+    case "swapped_joker":
+      return sq.events.swapped_joker(name(e.playerId));
     case "discarded":
       return sq.events.discarded(name(e.playerId));
     case "reshuffled":

@@ -94,13 +94,34 @@ describe("opening", () => {
     expect(s.melds).toHaveLength(2);
     expect(s.hands.p0).toHaveLength(hand.length - 6);
   });
-  it("the next opener needs at least previous opening + 1 (52)", () => {
+  it("the next opener needs at least the first opening + 1 (52)", () => {
     expect(nextThreshold(51, DEFAULT_CONFIG)).toBe(52);
-    const s = setup({ hands: [FILLER, hand], current: 1, phase: "play", openings: [51, null], lastOpeningValue: 51 });
+    const s = setup({ hands: [FILLER, hand], current: 1, phase: "play", openings: [51, null], firstOpeningValue: 51 });
     expect(act(s, { type: "OPEN", playerId: "p1", melds: [RUN30, SET21] })).toEqual({ ok: false, error: "BELOW_THRESHOLD" });
     const s2 = ok(act(s, { type: "OPEN", playerId: "p1", melds: [RUN30, SET21, SET20] }));
-    expect(s2.lastOpeningValue).toBe(71);
-    expect(toPublicState(s2).threshold).toBe(72);
+    expect(s2.openings.p1).toBe(71);
+    // A bigger later opening does not raise the bar: it stays first opening + 1.
+    expect(s2.firstOpeningValue).toBe(51);
+    expect(toPublicState(s2).threshold).toBe(52);
+  });
+  it("only the first opening sets the threshold for the whole round", () => {
+    // p0 opens with 80; p1 then opens with 90; p2 still only needs 81.
+    const run80 = [...cs("TS", "JS", "QS", "KS", "AS"), ...cs("TH", "JH", "QH")];
+    const run90 = [...cs("TD", "JD", "QD", "KD", "AD"), ...cs("TC", "JC", "QC", "KC")];
+    const run81 = [...cs("TH#1", "JH#1", "QH#1"), ...cs("TD#1", "JD#1", "QD#1"), ...cs("7S", "7C", "7H")];
+    let s = setup({ players: 3, hands: [[...run80, c("4D"), c("6H")], [...run90, c("4D#1"), c("6H#1")], [...run81, c("5D")]], phase: "play" });
+    s = ok(act(s, { type: "OPEN", playerId: "p0", melds: [run80.slice(0, 5), run80.slice(5)] }));
+    expect(toPublicState(s).threshold).toBe(81);
+    s = ok(act(s, { type: "DISCARD", playerId: "p0", cardId: c("4D") }));
+    s = ok(act(s, { type: "DRAW_DECK", playerId: "p1" }));
+    s = ok(act(s, { type: "OPEN", playerId: "p1", melds: [run90.slice(0, 5), run90.slice(5)] }));
+    expect(s.openings.p1).toBe(90);
+    expect(toPublicState(s).threshold).toBe(81);
+    s = ok(act(s, { type: "DISCARD", playerId: "p1", cardId: c("4D#1") }));
+    s = ok(act(s, { type: "DRAW_DECK", playerId: "p2" }));
+    expect(act(s, { type: "OPEN", playerId: "p2", melds: [run81.slice(0, 3), run81.slice(3, 6)] })).toEqual({ ok: false, error: "BELOW_THRESHOLD" });
+    s = ok(act(s, { type: "OPEN", playerId: "p2", melds: [run81.slice(0, 3), run81.slice(3, 6), run81.slice(6)] }));
+    expect(s.openings.p2).toBe(81);
   });
   it("the starter may open on the first (discard-only) turn", () => {
     const s = setup({ hands: [hand, FILLER], phase: "play", starterFirstTurn: true });
@@ -120,6 +141,49 @@ describe("opening", () => {
     s = ok(act(s, { type: "LAY_OFF", playerId: "p0", meldId: "m1", cards: cs("8C") }));
     expect(s.melds[0].cards).toHaveLength(4);
     expect(s.hands.p0).toEqual(FILLER);
+  });
+});
+
+describe("swapping a joker on the table", () => {
+  const REST = cs("2D", "4C", "KH");
+  const run = (owner: string) => ({
+    id: "m1",
+    owner,
+    kind: "run" as const,
+    suit: "D" as const,
+    cards: [{ id: c("8D"), pos: 8 }, { id: "JK#0", pos: 9 }, { id: c("TD"), pos: 10 }],
+  });
+  it("puts the natural card in the joker's place and gives the joker to the player", () => {
+    const s = setup({ hands: [[c("9D"), ...REST], FILLER], phase: "play", openings: [60, 55] });
+    s.melds = [run("p1")];
+    const r = ok(act(s, { type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: c("9D") }));
+    expect(r.melds[0].cards).toEqual([{ id: c("8D"), pos: 8 }, { id: c("9D"), pos: 9 }, { id: c("TD"), pos: 10 }]);
+    expect(r.hands.p0).toEqual([...REST, "JK#0"]);
+    expect(r.turn.phase).toBe("play");
+  });
+  it("works with the second copy of the card and for sets (any missing suit)", () => {
+    const s = setup({ hands: [[c("9D#1"), c("7S"), ...REST], FILLER], phase: "play", openings: [60, 55] });
+    s.melds = [run("p1"), { id: "m2", owner: "p1", kind: "set", rank: 7, cards: [c("7H"), c("7D"), "JK#1"].map((id) => ({ id, pos: 7 })) }];
+    let r = ok(act(s, { type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: c("9D#1") }));
+    r = ok(act(r, { type: "SWAP_JOKER", playerId: "p0", meldId: "m2", cardId: c("7S") }));
+    expect(r.hands.p0).toEqual([...REST, "JK#0", "JK#1"]);
+    expect(r.melds[1].cards.map((x) => x.id)).toEqual([c("7H"), c("7D"), c("7S")]);
+  });
+  it("rejects a card the joker does not stand for, and players who have not opened", () => {
+    const s = setup({ hands: [[c("9H"), c("TD#1"), c("9D")], FILLER], phase: "play", openings: [60, 55] });
+    s.melds = [run("p1"), { id: "m2", owner: "p1", kind: "set", rank: 7, cards: [c("7H"), c("7D"), "JK#1"].map((id) => ({ id, pos: 7 })) }];
+    expect(act(s, { type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: c("9H") })).toEqual({ ok: false, error: "INVALID_JOKER_SWAP" });
+    expect(act(s, { type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: c("TD#1") })).toEqual({ ok: false, error: "INVALID_JOKER_SWAP" });
+    expect(act(s, { type: "SWAP_JOKER", playerId: "p0", meldId: "m2", cardId: c("9D") })).toEqual({ ok: false, error: "INVALID_JOKER_SWAP" });
+    const unopened = setup({ hands: [[c("9D")], FILLER], phase: "play", openings: [null, 55] });
+    unopened.melds = [run("p1")];
+    expect(act(unopened, { type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: c("9D") })).toEqual({ ok: false, error: "NOT_OPENED" });
+  });
+  it("an ace takes a joker standing at either end of a run", () => {
+    const s = setup({ hands: [[c("AD"), ...REST], FILLER], phase: "play", openings: [60, 55] });
+    s.melds = [{ id: "m1", owner: "p1", kind: "run", suit: "D", cards: [{ id: c("QD"), pos: 12 }, { id: c("KD"), pos: 13 }, { id: "JK#0", pos: 14 }] }];
+    const r = ok(act(s, { type: "SWAP_JOKER", playerId: "p0", meldId: "m1", cardId: c("AD") }));
+    expect(r.melds[0].cards[2]).toEqual({ id: c("AD"), pos: 14 });
   });
 });
 
@@ -181,13 +245,29 @@ describe("closing & scoring", () => {
       hands: [[...RUN30, ...SET21, c("4H")], cs("9D", "AS", "JK#1"), cs("2C", "3D")],
       phase: "play",
       openings: [null, 70, null],
-      lastOpeningValue: 50,
+      firstOpeningValue: 50,
     });
     let r = ok(act(s, { type: "OPEN", playerId: "p0", melds: [RUN30, SET21] }));
     r = ok(act(r, { type: "DISCARD", playerId: "p0", cardId: c("4H") }));
     const res = r.results[0];
     expect(res.han).toBe(true);
     expect(res.entries.map((e) => e.points)).toEqual([-100, 2 * 44, 200]);
+  });
+  it("no Han when cards went onto another player's meld that turn: a normal −50 close", () => {
+    const s = setup({
+      players: 3,
+      hands: [[...RUN30, ...SET21, c("8C"), c("4H")], cs("9D", "AS", "JK#1"), cs("2C", "3D")],
+      phase: "play",
+      openings: [null, 70, null],
+      firstOpeningValue: 50,
+    });
+    s.melds = [{ id: "m9", owner: "p1", kind: "set", rank: 8, cards: cs("8S", "8H", "8D").map((id) => ({ id, pos: 8 })) }];
+    let r = ok(act(s, { type: "OPEN", playerId: "p0", melds: [RUN30, SET21] }));
+    r = ok(act(r, { type: "LAY_OFF", playerId: "p0", meldId: "m9", cards: cs("8C") }));
+    r = ok(act(r, { type: "DISCARD", playerId: "p0", cardId: c("4H") }));
+    const res = r.results[0];
+    expect(res.han).toBe(false);
+    expect(res.entries.map((e) => e.points)).toEqual([-50, 44, 100]);
   });
   it("a player who opened on an earlier turn does not get Han", () => {
     const s = setup({ hands: [cs("4H"), FILLER], phase: "play", openings: [55, null] });

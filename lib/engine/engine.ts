@@ -1,6 +1,6 @@
 import { DEFAULT_CONFIG, nextThreshold, totalRoundsFor, type GameConfig } from "./config";
 import { buildShoe, handCardValue, isJoker } from "./cards";
-import { layOffCards, resolveMelds, type ResolvedMeld } from "./melds";
+import { jokerSwapIndex, layOffCards, resolveMelds, type ResolvedMeld } from "./melds";
 import { createRng, shuffle } from "./rng";
 import { scoreRound, type CloseInfo } from "./scoring";
 import type {
@@ -57,7 +57,7 @@ export function createMatch(params: CreateMatchParams): GameState {
     melds: [],
     meldSeq: 0,
     openings: {},
-    lastOpeningValue: null,
+    firstOpeningValue: null,
     reshuffles: 0,
     turn: {
       playerIndex: firstStarterIndex,
@@ -66,6 +66,7 @@ export function createMatch(params: CreateMatchParams): GameState {
       drawnCardId: null,
       takenDiscardId: null,
       openedThisTurn: false,
+      usedOthersMelds: false,
       deadline: params.now,
     },
     results: [],
@@ -100,7 +101,7 @@ function startRound(s: GameState, round: number, now: number, events: GameEvent[
   s.melds = [];
   s.meldSeq = 0;
   s.openings = Object.fromEntries(s.players.map((p) => [p.id, null]));
-  s.lastOpeningValue = null;
+  s.firstOpeningValue = null;
   s.reshuffles = 0;
   s.nextRoundAt = null;
   s.turn = {
@@ -110,6 +111,7 @@ function startRound(s: GameState, round: number, now: number, events: GameEvent[
     drawnCardId: null,
     takenDiscardId: null,
     openedThisTurn: false,
+    usedOthersMelds: false,
     deadline: now + config.turnSeconds * 1000,
   };
   events.push({ type: "round_started", round, starterId: s.players[starter].id });
@@ -119,8 +121,8 @@ export function currentPlayerId(s: Pick<GameState, "players" | "turn">): PlayerI
   return s.players[s.turn.playerIndex].id;
 }
 
-export function currentThreshold(s: Pick<GameState, "lastOpeningValue" | "config">): number {
-  return nextThreshold(s.lastOpeningValue, s.config);
+export function currentThreshold(s: Pick<GameState, "firstOpeningValue" | "config">): number {
+  return nextThreshold(s.firstOpeningValue, s.config);
 }
 
 function isOpened(s: GameState, pid: PlayerId): boolean {
@@ -135,6 +137,7 @@ function advanceTurn(s: GameState, now: number): void {
     drawnCardId: null,
     takenDiscardId: null,
     openedThisTurn: false,
+    usedOthersMelds: false,
     deadline: now + s.config.turnSeconds * 1000,
   };
 }
@@ -208,7 +211,8 @@ function validateOpening(s: GameState, hand: readonly CardId[], specs: MeldSpec[
 function doOpen(s: GameState, pid: PlayerId, resolved: { melds: ResolvedMeld[]; value: number }, events: GameEvent[]) {
   const meldIds = placeMelds(s, pid, resolved.melds);
   s.openings[pid] = resolved.value;
-  s.lastOpeningValue = resolved.value;
+  // Only the round's first opening sets the threshold.
+  if (s.firstOpeningValue === null) s.firstOpeningValue = resolved.value;
   s.turn.openedThisTurn = true;
   events.push({ type: "opened", playerId: pid, value: resolved.value });
   events.push({ type: "melded", playerId: pid, meldIds });
@@ -217,7 +221,9 @@ function doOpen(s: GameState, pid: PlayerId, resolved: { melds: ResolvedMeld[]; 
 /** Close the round if the player has no cards left. Returns true if closed. */
 function maybeClose(s: GameState, pid: PlayerId, jokerClose: boolean, now: number, events: GameEvent[]): boolean {
   if (s.hands[pid].length > 0) return false;
-  endRound(s, { reason: "closed", winnerId: pid, han: s.turn.openedThisTurn, jokerClose }, now, events);
+  // Han: opened and went out in one turn using only their own melds.
+  const han = s.turn.openedThisTurn && !s.turn.usedOthersMelds;
+  endRound(s, { reason: "closed", winnerId: pid, han, jokerClose }, now, events);
   return true;
 }
 
@@ -355,9 +361,27 @@ function apply(s: GameState, action: Action, ctx: ActionContext, events: GameEve
       const cards = layOffCards(meld, action.cards, s.config);
       if (!cards) fail("INVALID_LAYOFF");
       meld.cards = cards;
+      if (meld.owner !== pid) s.turn.usedOthersMelds = true;
       removeFromHand(s, pid, action.cards);
       events.push({ type: "laid_off", playerId: pid, meldId: meld.id, cards: action.cards.slice() });
       maybeClose(s, pid, false, now, events);
+      return;
+    }
+
+    case "SWAP_JOKER": {
+      if (s.turn.phase !== "play") fail("WRONG_PHASE");
+      if (!isOpened(s, pid)) fail("NOT_OPENED");
+      const meld = s.melds.find((m) => m.id === action.meldId);
+      if (!meld) fail("MELD_NOT_FOUND");
+      assertCardsInHand(hand, [action.cardId]);
+      const at = jokerSwapIndex(meld, action.cardId);
+      if (at < 0) fail("INVALID_JOKER_SWAP");
+      const jokerId = meld.cards[at].id;
+      meld.cards = meld.cards.map((c, i) => (i === at ? { id: action.cardId, pos: c.pos } : c));
+      if (meld.owner !== pid) s.turn.usedOthersMelds = true;
+      removeFromHand(s, pid, [action.cardId]);
+      s.hands[pid].push(jokerId);
+      events.push({ type: "swapped_joker", playerId: pid, meldId: meld.id, cardId: action.cardId, jokerId });
       return;
     }
 

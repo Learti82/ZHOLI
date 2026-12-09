@@ -6,7 +6,7 @@
 import type { GameConfig } from "./config";
 import { handCardValue, isJoker, parseCard } from "./cards";
 import { currentPlayerId, currentThreshold } from "./engine";
-import { layOffCards, meldValue, resolveMeld, resolveMelds } from "./melds";
+import { jokerSwapIndex, layOffCards, meldValue, resolveMeld, resolveMelds } from "./melds";
 import type { Action, CardId, GameState, PlayerId } from "./types";
 
 interface Candidate {
@@ -224,6 +224,12 @@ export function zholiBotAction(s: GameState, pid: PlayerId): Action | null {
     const plan = bestMelds(hand, s.config, "value");
     if (plan.value >= threshold) return { type: "OPEN", playerId: pid, melds: plan.melds };
   } else {
+    // A joker on the table is worth more than the natural card it stands for: take it.
+    for (const m of s.melds) {
+      for (const id of hand) {
+        if (jokerSwapIndex(m, id) >= 0) return { type: "SWAP_JOKER", playerId: pid, meldId: m.id, cardId: id };
+      }
+    }
     const plan = bestMelds(hand, s.config, "cards");
     if (plan.melds.length > 0) return { type: "MELD", playerId: pid, melds: plan.melds };
     // Lay off naturals first; a joker only when it is one of the last cards.

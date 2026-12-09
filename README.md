@@ -95,20 +95,24 @@ app/               /  and  /room?c=CODE
   high in Q-K-A (10). No wrap-around.
 - Runs: 3+ consecutive cards of one suit. Sets: 3–4 cards of one rank in different suits (no
   duplicate cards). A joker takes the value of the card it replaces.
-- Opening: the first needs ≥ 51; later openers need ≥ previous opening + 1 (`nextThreshold` in config).
+- Opening: the first needs ≥ 51; everyone after needs ≥ the round's first opening + 1 (`nextThreshold` in
+  config). Later, bigger openings don't raise it further.
+- Joker swap: once opened, a player holding the natural card a table joker stands for may put it in the
+  joker's place and take the joker into their hand.
 - Taking the discard requires having opened, or opening in that same turn with that card.
-- Closing: −50; Han (open and close in the same turn) −100 with losers doubled; closing by
-  discarding a joker −150. Unopened losers pay 100; opened losers pay their hand.
+- Closing: −50; Han (open and close in the same turn, using only your own melds) −100 with losers
+  doubled. Laying off on (or swapping a joker from) another player's meld that turn makes it a normal
+  −50 close. Closing by discarding a joker −150. Unopened losers pay 100; opened losers pay their hand.
 - Rounds = 2 × players. Lowest total wins.
 
 ### Defaults chosen for ambiguous rules
 1. The starter may open, meld, or even close (Han) on their discard-only first turn.
-2. Next threshold = previous opening's actual value + 1. It resets to 51 each round.
+2. Threshold = the round's first opening's actual value + 1, for everyone else. It resets to 51 each round.
 3. An unopened player takes the discard with one atomic *take & open* action. The card must be in
    the opening melds.
 4. A card taken from the pile is yours: you may discard any card afterwards, that one included.
-5. A meld needs ≥ 2 natural cards. Sets max 4 including jokers. Jokers on the table are fixed and
-   can't be swapped out.
+5. A meld needs ≥ 2 natural cards. Sets max 4 including jokers. A table joker can only leave
+   by a swap: in a run it stands for the card at its position; in a set, for any missing suit.
 6. A joker at the end of a run goes to the higher-value end (not past the ace).
 7. Max run length 13. An ace is low or high, never both.
 8. An ace is 1 only inside a low run; everywhere else it is 10.

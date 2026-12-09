@@ -37,7 +37,7 @@ export interface PublicGameState {
   discardCount: number;
   melds: TableMeld[];
   threshold: number;
-  lastOpeningValue: number | null;
+  firstOpeningValue: number | null;
   results: RoundResult[];
   nextRoundAt: number | null;
   turnSeconds: number;
@@ -76,7 +76,7 @@ export function toPublicState(s: GameState): PublicGameState {
     discardCount: s.discard.length,
     melds: s.melds,
     threshold: currentThreshold(s),
-    lastOpeningValue: s.lastOpeningValue,
+    firstOpeningValue: s.firstOpeningValue,
     results: s.results,
     nextRoundAt: s.nextRoundAt,
     turnSeconds: s.config.turnSeconds,

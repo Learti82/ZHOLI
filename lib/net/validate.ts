@@ -58,6 +58,11 @@ export function parseClientAction(body: unknown, playerId: PlayerId): Action | n
       if (!cards || typeof b.meldId !== "string" || !MELD_ID_RE.test(b.meldId)) return null;
       return { type: "LAY_OFF", playerId, meldId: b.meldId, cards };
     }
+    case "SWAP_JOKER": {
+      if (typeof b.cardId !== "string" || !CARD_RE.test(b.cardId)) return null;
+      if (typeof b.meldId !== "string" || !MELD_ID_RE.test(b.meldId)) return null;
+      return { type: "SWAP_JOKER", playerId, meldId: b.meldId, cardId: b.cardId };
+    }
     case "DISCARD": {
       if (typeof b.cardId !== "string" || !CARD_RE.test(b.cardId)) return null;
       return { type: "DISCARD", playerId, cardId: b.cardId };

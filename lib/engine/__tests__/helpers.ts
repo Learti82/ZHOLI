@@ -16,7 +16,7 @@ export interface SetupOptions {
   current?: number;
   phase?: TurnPhase;
   openings?: (number | null)[];
-  lastOpeningValue?: number | null;
+  firstOpeningValue?: number | null;
   starterFirstTurn?: boolean;
 }
 
@@ -34,7 +34,7 @@ export function setup(o: SetupOptions): GameState {
   s.discard = o.discard ?? [];
   s.deck = o.deck ?? cs("2C#1", "3C#1", "4C#1", "5C#1");
   s.openings = Object.fromEntries(s.players.map((p, i) => [p.id, o.openings?.[i] ?? null]));
-  s.lastOpeningValue = o.lastOpeningValue ?? null;
+  s.firstOpeningValue = o.firstOpeningValue ?? null;
   s.turn = {
     playerIndex: o.current ?? 0,
     phase: o.phase ?? "draw",
@@ -42,6 +42,7 @@ export function setup(o: SetupOptions): GameState {
     drawnCardId: null,
     takenDiscardId: null,
     openedThisTurn: false,
+    usedOthersMelds: false,
     deadline: NOW + 60_000,
   };
   return s;
