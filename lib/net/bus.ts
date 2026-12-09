@@ -64,8 +64,9 @@ export const mqttBus: BusFactory = async (topics, handlers) => {
     });
     const status = () => handlers.onStatus?.(clients.filter((x) => x.connected).length);
     c.on("connect", () => {
-      c.subscribe(topics.map((t) => TOPIC_PREFIX + t), { qos: 0 });
-      status();
+      // Report "connected" only once the subscription is active, so replies to
+      // the first message we send can't arrive before we listen for them.
+      c.subscribe(topics.map((t) => TOPIC_PREFIX + t), { qos: 0 }, () => status());
     });
     c.on("close", status);
     c.on("offline", status);

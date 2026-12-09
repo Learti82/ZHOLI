@@ -4,6 +4,8 @@ import {
   nextDeadline,
   toPrivateHands,
   toPublicState,
+  zholiBotAction,
+  currentPlayerId,
   DEFAULT_CONFIG,
   type GameEvent,
   type GameState,
@@ -23,6 +25,9 @@ import {
 import { normalizeNickname, parseClientAction } from "./validate";
 
 export const AWAY_MS = 25_000;
+/** Pause before each computer move, so people can follow what the bot does. */
+export const BOT_DELAY_MS = 1_100;
+const BOT_NAMES = ["Drini", "Era", "Genti", "Lira", "Toni", "Vesa"];
 const HEARTBEAT_MS = 8_000;
 const DEV_RE = /^[a-z0-9]{6,32}$/;
 
@@ -35,6 +40,8 @@ export interface HostMember {
   /** The device's public key (ECDH). */
   pub: string;
   lastSeen: number;
+  /** A computer player run by the host (no device, no key). */
+  bot?: boolean;
 }
 
 /** Everything the host needs to resume after a page reload (kept in localStorage). */
@@ -77,6 +84,16 @@ export function newHostRecord(code: string, hostName: string, hostDev: string, k
   };
 }
 
+/** Adds a computer player to a lobby record (no-op when the room is full). Returns its id. */
+export function addBotMember(rec: HostRecord): string | null {
+  if (rec.status !== "lobby" || rec.members.length >= DEFAULT_CONFIG.maxPlayers) return null;
+  const taken = new Set(rec.members.map((m) => m.name.toLowerCase()));
+  const base = BOT_NAMES.find((n) => !taken.has(`🤖 ${n}`.toLowerCase())) ?? `Bot ${rec.members.length}`;
+  const pid = randomId(10);
+  rec.members.push({ pid, dev: "", name: `🤖 ${base}`, pub: "", lastSeen: 0, bot: true });
+  return pid;
+}
+
 /**
  * Runs the room on the host's device: the authoritative copy of the game lives here,
  * every player action is validated by the pure engine, and each player only ever
@@ -91,6 +108,7 @@ export class HostController {
   private timers: ReturnType<typeof setInterval>[] = [];
   private connected = 0;
   private stopped = false;
+  private lastChangeAt = 0;
 
   constructor(
     private rec: HostRecord,
@@ -103,14 +121,19 @@ export class HostController {
 
   async start(): Promise<void> {
     this.priv = await importPrivate(this.rec.keys);
-    this.bus = await this.deps.bus([topics.toHost(this.rec.code)], {
-      onMessage: (_topic, msg) => this.enqueue(() => this.onMessage(msg)),
+    if (this.stopped) return;
+    const bus = await this.deps.bus([topics.toHost(this.rec.code)], {
+      onMessage: (_topic, msg) => !this.stopped && this.enqueue(() => this.onMessage(msg)),
       onStatus: (n) => {
+        if (this.stopped) return;
         this.connected = n;
         if (n > 0) this.publishRoom();
         this.emit();
       },
     });
+    // stop() may have run while we were connecting: never leave a second host running.
+    if (this.stopped) return bus.close();
+    this.bus = bus;
     this.timers.push(setInterval(() => this.enqueue(async () => this.tick()), 500));
     this.timers.push(setInterval(() => this.publishRoom(), HEARTBEAT_MS));
     this.publishRoom();
@@ -137,7 +160,8 @@ export class HostController {
       pid: m.pid,
       name: m.name,
       isHost: m.pid === this.rec.hostPid,
-      away: m.pid !== this.rec.hostPid && now - m.lastSeen > AWAY_MS,
+      away: !m.bot && m.pid !== this.rec.hostPid && now - m.lastSeen > AWAY_MS,
+      bot: !!m.bot,
     }));
   }
 
@@ -198,12 +222,13 @@ export class HostController {
 
   private async sendHand(m: HostMember) {
     const g = this.rec.game;
-    if (!g || m.pid === this.rec.hostPid) return;
+    if (!g || m.pid === this.rec.hostPid || m.bot) return;
     const h = toPrivateHands(g).find((x) => x.playerId === m.pid);
     if (h) await this.sendPrivate(m, { k: "hand", version: this.rec.version, cards: h.cards, drawnCardId: h.drawnCardId });
   }
 
   private async changed() {
+    this.lastChangeAt = this.deps.now();
     this.rec.version += 1;
     this.deps.save(this.rec);
     this.publishRoom();
@@ -270,7 +295,7 @@ export class HostController {
       // Game running: a player who lost their device/browser data may take back
       // their seat by name, but only while that seat is away.
       const seat = this.rec.members.find(
-        (m) => m.pid !== this.rec.hostPid && m.name.toLowerCase() === name.toLowerCase() && now - m.lastSeen > AWAY_MS,
+        (m) => !m.bot && m.pid !== this.rec.hostPid && m.name.toLowerCase() === name.toLowerCase() && now - m.lastSeen > AWAY_MS,
       );
       if (!seat) {
         reject("ROOM_STARTED");
@@ -316,6 +341,7 @@ export class HostController {
   private async tick() {
     const g = this.rec.game;
     if (!g) return;
+    if (await this.botMove(g)) return;
     const deadline = nextDeadline(g);
     if (deadline === null || this.deps.now() < deadline) return;
     const res = applyAction(g, { type: "TIMEOUT" }, { now: this.deps.now() });
@@ -324,6 +350,46 @@ export class HostController {
     this.rec.lastEvents = res.events;
     if (res.state.status === "match_over") this.rec.status = "finished";
     await this.changed();
+  }
+
+  /** If a computer player is to move and has waited long enough, make one move. */
+  private async botMove(g: GameState): Promise<boolean> {
+    if (g.status !== "playing" || this.deps.now() - this.lastChangeAt < BOT_DELAY_MS) return false;
+    const pid = currentPlayerId(g);
+    if (!this.rec.members.some((m) => m.pid === pid && m.bot)) return false;
+    const action = zholiBotAction(g, pid);
+    if (!action) return false;
+    // Goes through the same validation as a person's move (the id is taken from `pid`).
+    const res = await this.applyFor(pid, action);
+    return res.ok;
+  }
+
+  /** Lobby only: add a computer player. */
+  addBot(): Promise<ActResult> {
+    let result: ActResult = { ok: false, error: "SERVER_ERROR" };
+    return this.enqueue(async () => {
+      if (this.rec.status !== "lobby") result = { ok: false, error: "ROOM_STARTED" };
+      else if (!addBotMember(this.rec)) result = { ok: false, error: "ROOM_FULL" };
+      else {
+        await this.changed();
+        result = { ok: true };
+      }
+    }).then(() => result);
+  }
+
+  /** Lobby only: take a computer player out. */
+  removeBot(pid: string): Promise<ActResult> {
+    let result: ActResult = { ok: false, error: "SERVER_ERROR" };
+    return this.enqueue(async () => {
+      const bot = this.rec.members.find((m) => m.pid === pid && m.bot);
+      if (this.rec.status !== "lobby") result = { ok: false, error: "ROOM_STARTED" };
+      else if (!bot) result = { ok: false, error: "NOT_A_PLAYER" };
+      else {
+        this.rec.members = this.rec.members.filter((m) => m !== bot);
+        await this.changed();
+        result = { ok: true };
+      }
+    }).then(() => result);
   }
 
   /** The host's own moves (from the host's UI). */

@@ -11,9 +11,11 @@ interface Props {
   view: RoomView;
   onStart: () => Promise<ActResult>;
   onLeave: () => Promise<void>;
+  onAddBot: () => Promise<ActResult>;
+  onRemoveBot: (pid: string) => Promise<ActResult>;
 }
 
-export function Lobby({ view, onStart, onLeave }: Props) {
+export function Lobby({ view, onStart, onLeave, onAddBot, onRemoveBot }: Props) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,6 +40,14 @@ export function Lobby({ view, onStart, onLeave }: Props) {
     setBusy(true);
     setError(null);
     const res = await onStart();
+    setBusy(false);
+    if (!res.ok) setError(errorMessage(res.error));
+  }
+
+  async function bots(run: () => Promise<ActResult>) {
+    setBusy(true);
+    setError(null);
+    const res = await run();
     setBusy(false);
     if (!res.ok) setError(errorMessage(res.error));
   }
@@ -82,9 +92,28 @@ export function Lobby({ view, onStart, onLeave }: Props) {
                 {p.away && <span className="ml-2 text-xs text-amber-300">({sq.net.away})</span>}
               </span>
               {p.isHost && <span className="rounded-full bg-amber-400 px-2 py-0.5 text-xs font-bold text-neutral-900">👑 {sq.common.host}</span>}
+              {p.bot && isHost && (
+                <button
+                  className="rounded-lg bg-white/10 px-2 py-0.5 text-sm hover:bg-red-500/60"
+                  aria-label={`${sq.lobby.removeBot}: ${p.name}`}
+                  title={sq.lobby.removeBot}
+                  disabled={busy}
+                  onClick={() => void bots(() => onRemoveBot(p.pid))}
+                >
+                  ✕
+                </button>
+              )}
             </li>
           ))}
         </ul>
+        {isHost && (
+          <div className="mt-3 flex flex-col gap-1">
+            <button className="btn-secondary" disabled={busy || n >= DEFAULT_CONFIG.maxPlayers} onClick={() => void bots(onAddBot)}>
+              {sq.lobby.addBot}
+            </button>
+            {members.some((m) => m.bot) && <p className="text-center text-xs text-white/60">{sq.lobby.botsInfo}</p>}
+          </div>
+        )}
         {n >= 2 && <p className="mt-3 text-sm text-white/60">{sq.lobby.roundsInfo(n, totalRoundsFor(n, DEFAULT_CONFIG))}</p>}
       </section>
 

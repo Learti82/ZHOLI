@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { loadIdentity, loadNickname, randomRoomCode, saveHostRecord, saveNickname } from "@/lib/client/storage";
-import { newHostRecord } from "@/lib/net/host";
+import { addBotMember, newHostRecord } from "@/lib/net/host";
 import { sq } from "@/lib/i18n/sq";
 import { ROOM_CODE_RE } from "@/lib/shared/types";
 
@@ -19,13 +19,15 @@ export function Landing() {
   const name = nickname.trim();
   const validName = name.length >= 1 && name.length <= 20;
 
-  async function create() {
+  async function create(withBot = false) {
     if (!validName) return setError(sq.landing.nicknameRequired);
     setBusy(true);
     saveNickname(name);
     const identity = await loadIdentity();
     const roomCode = randomRoomCode();
-    saveHostRecord(roomCode, newHostRecord(roomCode, name, identity.dev, identity.keys));
+    const rec = newHostRecord(roomCode, name, identity.dev, identity.keys);
+    if (withBot) addBotMember(rec);
+    saveHostRecord(roomCode, rec);
     router.push(`/room?c=${roomCode}`);
   }
 
@@ -56,8 +58,11 @@ export function Landing() {
             onChange={(e) => setNickname(e.target.value)}
           />
         </label>
-        <button className="btn-primary py-3 text-lg" disabled={busy} onClick={create}>
+        <button className="btn-primary py-3 text-lg" disabled={busy} onClick={() => void create()}>
           {sq.landing.createRoom}
+        </button>
+        <button className="btn-secondary py-2.5" disabled={busy} onClick={() => void create(true)} title={sq.landing.playBotsHint}>
+          {sq.landing.playBots}
         </button>
         <div className="flex items-center gap-3 text-sm text-white/60">
           <div className="h-px flex-1 bg-white/20" />

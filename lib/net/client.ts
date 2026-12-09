@@ -57,10 +57,14 @@ export class ClientController {
 
   async start(): Promise<void> {
     this.priv = await importPrivate(this.id.keys);
-    this.bus = await this.deps.bus([topics.room(this.code), topics.toDevice(this.code, this.id.dev)], {
-      onMessage: (topic, msg) => void this.onMessage(topic, msg),
-      onStatus: (n) => n > 0 && this.hello(),
+    if (this.stopped) return;
+    const bus = await this.deps.bus([topics.room(this.code), topics.toDevice(this.code, this.id.dev)], {
+      onMessage: (topic, msg) => void (!this.stopped && this.onMessage(topic, msg)),
+      onStatus: (n) => n > 0 && !this.stopped && this.hello(),
     });
+    // stop() may have run while we were connecting: don't leave a stray connection behind.
+    if (this.stopped) return bus.close();
+    this.bus = bus;
     this.hello();
     this.timers.push(setInterval(() => this.watchdog(), 2_000));
     this.timers.push(setInterval(() => this.bus?.publish(topics.toHost(this.code), { t: "ping", from: this.id.dev }), 8_000));

@@ -6,3 +6,4 @@ export * from "./melds";
 export * from "./scoring";
 export * from "./engine";
 export * from "./projection";
+export * from "./bot";

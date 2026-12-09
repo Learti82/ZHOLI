@@ -53,11 +53,21 @@ export function useRoomConnection(code: string, name: string | null) {
     return c instanceof HostController ? c.startGame() : { ok: false, error: "NOT_HOST" };
   }, []);
 
+  const addBot = useCallback(async (): Promise<ActResult> => {
+    const c = ctrl.current;
+    return c instanceof HostController ? c.addBot() : { ok: false, error: "NOT_HOST" };
+  }, []);
+
+  const removeBot = useCallback(async (pid: string): Promise<ActResult> => {
+    const c = ctrl.current;
+    return c instanceof HostController ? c.removeBot(pid) : { ok: false, error: "NOT_HOST" };
+  }, []);
+
   const leave = useCallback(async () => {
     const c = ctrl.current;
     if (c instanceof HostController) await c.close();
     else c?.leave();
   }, []);
 
-  return { view, act, startGame, leave };
+  return { view, act, startGame, addBot, removeBot, leave };
 }

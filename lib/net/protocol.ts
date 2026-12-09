@@ -21,6 +21,8 @@ export interface PublicMember {
   name: string;
   isHost: boolean;
   away: boolean;
+  /** Computer player run by the host. */
+  bot?: boolean;
 }
 
 export type RoomStatus = "lobby" | "playing" | "finished";

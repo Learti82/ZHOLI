@@ -27,7 +27,7 @@ export function RoomScreen() {
     setReady(true);
   }, [code]);
 
-  const { view, act, startGame, leave } = useRoomConnection(ROOM_CODE_RE.test(code) ? code : "", name);
+  const { view, act, startGame, addBot, removeBot, leave } = useRoomConnection(ROOM_CODE_RE.test(code) ? code : "", name);
 
   if (!ROOM_CODE_RE.test(code)) {
     return (
@@ -59,14 +59,20 @@ export function RoomScreen() {
     );
   }
 
+  // Playing alone against bots needs no relay at all, so no "connecting" warning then.
+  const soloWithBots = view.role === "host" && view.members.every((m) => m.isHost || m.bot);
   const banner =
-    view.connection === "host_offline" ? sq.net.hostOffline : view.connection === "connecting" ? sq.net.connecting : null;
+    view.connection === "host_offline"
+      ? sq.net.hostOffline
+      : view.connection === "connecting" && !soloWithBots
+        ? sq.net.connecting
+        : null;
 
   return (
     <>
       {banner && <div className="bg-amber-500 px-3 py-1.5 text-center text-sm font-semibold text-neutral-900">{banner}</div>}
       {view.status === "lobby" || !view.game ? (
-        <Lobby view={view} onStart={startGame} onLeave={leave} />
+        <Lobby view={view} onStart={startGame} onLeave={leave} onAddBot={addBot} onRemoveBot={removeBot} />
       ) : (
         <>
           {view.role === "spectator" && <div className="bg-sky-600 px-3 py-1.5 text-center text-sm">{sq.net.spectator}</div>}
