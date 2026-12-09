@@ -148,7 +148,6 @@ export type ErrorCode =
   | "DISCARD_CARD_NOT_USED"
   | "MELD_NOT_FOUND"
   | "INVALID_LAYOFF"
-  | "CANNOT_DISCARD_TAKEN_CARD"
   | "NOT_TIMED_OUT"
   | "NOT_HOST"
   | "ROUND_NOT_OVER";

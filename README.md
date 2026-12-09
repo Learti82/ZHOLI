@@ -106,7 +106,7 @@ app/               /  and  /room?c=CODE
 2. Next threshold = previous opening's actual value + 1. It resets to 51 each round.
 3. An unopened player takes the discard with one atomic *take & open* action. The card must be in
    the opening melds.
-4. You may not discard the card you just took from the pile (unless it is your last card).
+4. A card taken from the pile is yours: you may discard any card afterwards, that one included.
 5. A meld needs ≥ 2 natural cards. Sets max 4 including jokers. Jokers on the table are fixed and
    can't be swapped out.
 6. A joker at the end of a run goes to the higher-value end (not past the ace).

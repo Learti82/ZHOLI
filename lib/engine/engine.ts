@@ -363,9 +363,8 @@ function apply(s: GameState, action: Action, ctx: ActionContext, events: GameEve
 
     case "DISCARD": {
       if (s.turn.phase !== "play") fail("WRONG_PHASE");
+      // Any card in hand may go, including the one just taken from the pile.
       assertCardsInHand(hand, [action.cardId]);
-      // The card just taken from the pile cannot go straight back (unless it is the last card).
-      if (action.cardId === s.turn.takenDiscardId && hand.length > 1) fail("CANNOT_DISCARD_TAKEN_CARD");
       discardCard(s, pid, action.cardId, now, events);
       return;
     }

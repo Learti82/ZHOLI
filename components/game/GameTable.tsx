@@ -1,5 +1,7 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { arrayMove } from "@dnd-kit/sortable";
 import {
   DEFAULT_CONFIG,
   handCardValue,
@@ -16,7 +18,7 @@ import type { ClientAction, RoomView } from "@/lib/net/protocol";
 import { errorMessage, sq } from "@/lib/i18n/sq";
 import type { PublicGameView } from "@/lib/shared/types";
 import { CardBack, PlayingCard } from "./Card";
-import { Hand, shiftSelected } from "./Hand";
+import { DROP_DISCARD, DROP_MELD, DROP_TABLE, DropZone, dropTarget, Hand, handCollision, shiftSelected } from "./Hand";
 import { MeldView } from "./MeldView";
 import { Opponents } from "./Opponents";
 import { MatchEnd, RoundEndModal } from "./RoundEnd";
@@ -42,6 +44,10 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showScores, setShowScores] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const justDragged = useRef(false);
+  // A drag starts only once the pointer has moved; a tap of any length selects the card.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
   const log = useEventLog(game, gameVersion);
 
@@ -106,10 +112,46 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
     setUseDiscard(false);
   };
 
+  function discard(id: CardId) {
+    if (!isMyTurn) return setError(errorMessage("NOT_YOUR_TURN"));
+    if (drawPhase) return setError(sq.game.drawFirst);
+    void act({ type: "DISCARD", cardId: id }, () => setSelected((s) => s.filter((x) => x !== id)));
+  }
+
+  /** Put a group of cards on the table: a new meld once opened, otherwise into the opening. */
+  function meldGroup(group: CardId[]) {
+    if (group.length < 3) return setError(sq.game.dragMeldHint);
+    if (opened) return void act({ type: "MELD", melds: [group] }, () => setSelected([]));
+    if (!resolveMeld(group, DEFAULT_CONFIG)) return setError(sq.game.selectionInvalid);
+    setStaged([...stagedValid, group]);
+    setSelected([]);
+  }
+
+  function onDragEnd(e: DragEndEvent) {
+    setDragging(false);
+    // Ignore the click some browsers fire right after a drag ends.
+    justDragged.current = true;
+    setTimeout(() => (justDragged.current = false), 250);
+    const id = String(e.active.id);
+    const target = dropTarget(e.over?.id);
+    if (!target) return;
+    // Dragging one of the selected cards carries the whole selection to a meld or the table.
+    const group = selection.includes(id) ? selection : [id];
+    if (target.kind === "card") {
+      const from = order.indexOf(id);
+      const to = order.indexOf(target.id);
+      if (from >= 0 && to >= 0 && from !== to) setOrder(arrayMove(order, from, to));
+    } else if (target.kind === "discard") discard(id);
+    else if (target.kind === "meld") void act({ type: "LAY_OFF", meldId: target.meldId, cards: group }, () => setSelected([]));
+    else meldGroup(group);
+  }
+
   function onDeck() {
     if (drawPhase) void act({ type: "DRAW_DECK" }, () => setUseDiscard(false));
   }
   function onDiscardPile() {
+    // With one card selected, tapping the pile throws it there.
+    if (canDiscard) return void act({ type: "DISCARD", cardId: selection[0] }, () => setSelected([]));
     if (!drawPhase || !game.discardTop) return;
     if (opened) void act({ type: "TAKE_DISCARD" });
     else setUseDiscard((u) => !u);
@@ -129,7 +171,19 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
     .map((p) => ({ player: p, melds: game.melds.filter((m) => m.owner === p.id) }))
     .filter((g) => g.melds.length > 0);
 
+  const pileLabel =
+    drawPhase && game.discardTop
+      ? opened
+        ? sq.game.takeDiscard
+        : sq.game.useDiscardForOpening
+      : playPhase
+        ? canDiscard
+          ? sq.game.tapToDiscard
+          : sq.game.dragToDiscard
+        : sq.game.discard;
+
   return (
+    <DndContext sensors={sensors} collisionDetection={handCollision} onDragStart={() => setDragging(true)} onDragEnd={onDragEnd} onDragCancel={() => setDragging(false)}>
     <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-2 px-1 pb-2 pt-2 sm:px-3">
       {/* Top bar */}
       <header className="flex flex-wrap items-center justify-between gap-2 px-2">
@@ -162,7 +216,12 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
           </div>
           <span className="mt-1 text-xs text-white/80">{drawPhase ? sq.game.drawDeck : sq.game.deck}</span>
         </button>
-        <button className="flex flex-col items-center gap-1 disabled:cursor-default" disabled={!drawPhase || !game.discardTop || busy} onClick={onDiscardPile}>
+        <DropZone id={DROP_DISCARD} className="p-1">
+        <button
+          className={`flex flex-col items-center gap-1 rounded-xl disabled:cursor-default ${playPhase && (canDiscard || dragging) ? "ring-2 ring-red-400 ring-offset-2 ring-offset-transparent" : ""}`}
+          disabled={busy || !(canDiscard || (drawPhase && game.discardTop))}
+          onClick={onDiscardPile}
+        >
           {game.discardTop ? (
             <PlayingCard id={game.discardTop} size="lg" highlight={discardActive} />
           ) : (
@@ -170,10 +229,9 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
               {sq.game.emptyDiscard}
             </div>
           )}
-          <span className="mt-1 text-xs text-white/80">
-            {drawPhase && game.discardTop ? (opened ? sq.game.takeDiscard : sq.game.useDiscardForOpening) : sq.game.discard}
-          </span>
+          <span className={`mt-1 max-w-28 text-center text-xs ${playPhase ? "font-semibold text-red-200" : "text-white/80"}`}>{pileLabel}</span>
         </button>
+        </DropZone>
         <ul className="hidden max-w-xs flex-col gap-0.5 text-xs text-white/70 sm:flex">
           {log.slice(-4).map((l, i) => (
             <li key={`${i}-${l}`}>{l}</li>
@@ -182,7 +240,7 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
       </section>
 
       {/* Table melds */}
-      <section className="panel min-h-24 p-2">
+      <DropZone id={DROP_TABLE} className="panel min-h-24 p-2">
         <h3 className="mb-1 px-1 text-xs uppercase tracking-wider text-white/60">
           {sq.game.table}
           {canLayOff && <span className="ml-2 normal-case tracking-normal text-amber-300">— {sq.game.layOffHint}</span>}
@@ -195,18 +253,20 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
               <div key={player.id} className="flex flex-wrap items-center gap-1">
                 <span className="w-20 shrink-0 truncate text-xs font-semibold text-white/80">{player.name}</span>
                 {melds.map((m) => (
-                  <MeldView
-                    key={m.id}
-                    meld={m}
-                    onClick={canLayOff ? () => void act({ type: "LAY_OFF", meldId: m.id, cards: selection }, () => setSelected([])) : undefined}
-                    active={canLayOff}
-                  />
+                  <DropZone key={m.id} id={`${DROP_MELD}${m.id}`}>
+                    <MeldView
+                      meld={m}
+                      onClick={canLayOff ? () => void act({ type: "LAY_OFF", meldId: m.id, cards: selection }, () => setSelected([])) : undefined}
+                      active={canLayOff}
+                    />
+                  </DropZone>
                 ))}
               </div>
             ))}
           </div>
         )}
-      </section>
+        {dragging && <p className="px-1 pt-1 text-xs text-amber-200">{sq.game.dropOnTableHint}</p>}
+      </DropZone>
 
       {/* Opening staging (only before opening) */}
       {!opened && stagedValid.length > 0 && (
@@ -316,7 +376,7 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
         </div>
         <Hand
           order={order}
-          onReorder={setOrder}
+          ignoreClick={() => justDragged.current}
           selected={selection}
           onToggle={toggle}
           drawnCardId={hand?.drawnCardId ?? null}
@@ -355,5 +415,6 @@ export function GameTable({ code, userId, game, gameVersion, hand, act: send }: 
         />
       )}
     </main>
+    </DndContext>
   );
 }

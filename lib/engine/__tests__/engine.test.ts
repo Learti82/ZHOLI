@@ -128,11 +128,14 @@ describe("taking the discard", () => {
     const s = setup({ hands: [FILLER, FILLER], discard: cs("QD") });
     expect(act(s, { type: "TAKE_DISCARD", playerId: "p0" })).toEqual({ ok: false, error: "NOT_OPENED" });
   });
-  it("is allowed after opening, but that card cannot be discarded straight back", () => {
+  it("is allowed after opening; the card is then yours and any card may be discarded", () => {
     let s = setup({ hands: [FILLER, FILLER], discard: cs("QD"), openings: [55, null] });
     s = ok(act(s, { type: "TAKE_DISCARD", playerId: "p0" }));
     expect(s.hands.p0).toContain(c("QD"));
-    expect(act(s, { type: "DISCARD", playerId: "p0", cardId: c("QD") })).toEqual({ ok: false, error: "CANNOT_DISCARD_TAKEN_CARD" });
+    const back = ok(act(s, { type: "DISCARD", playerId: "p0", cardId: c("QD") }));
+    expect(back.discard.at(-1)).toBe(c("QD"));
+    const other = ok(act(s, { type: "DISCARD", playerId: "p0", cardId: FILLER[0] }));
+    expect(other.hands.p0).toContain(c("QD"));
   });
   it("allows an unopened player to take it if they open with it in the same turn", () => {
     const hand = [...cs("TS", "JS"), ...SET21, ...FILLER];
